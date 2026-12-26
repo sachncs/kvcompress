@@ -7,8 +7,7 @@ Face cache.
 
 Usage::
 
-    HF_HUB_OFFLINE=1 uv run --frozen --with sentencepiece --with protobuf \\
-        python scripts/capture_kv_fixtures.py
+    HF_HUB_OFFLINE=1 uv run --frozen --with sentencepiece --with protobuf python scripts/capture_kv_fixtures.py
 """
 
 from pathlib import Path
