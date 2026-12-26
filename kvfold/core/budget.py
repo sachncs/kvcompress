@@ -135,9 +135,6 @@ class QuantisationNoise:
     relative_mse: dict[int, float]
     raw_mse: dict[int, float] | None = None
     pilot: float = 0.0
-    memo: ClassVar[
-        dict[tuple[tuple[int, ...], bool, bool, int | None, int], QuantisationNoise]
-    ] = {}
 
     @classmethod
     def calibrate(
@@ -149,7 +146,7 @@ class QuantisationNoise:
         group_size: int | None = None,
         features: int = 128,
     ) -> QuantisationNoise:
-        """Measure ``ε²(b)`` by quantising a fixed Gaussian sample (memoised).
+        """Measure ``ε²(b)`` by quantising a fixed Gaussian sample.
 
         Args:
             bits: residual widths to calibrate.
@@ -162,15 +159,12 @@ class QuantisationNoise:
         Returns:
             The calibrated noise model.
         """
-        key = (tuple(sorted(set(bits))), symmetric, per_channel, group_size, features)
-        cached = cls.memo.get(key)
-        if cached is not None:
-            return cached
+        widths = tuple(sorted(set(bits)))
         generator = torch.Generator().manual_seed(0)
         sample = torch.randn(4096, features, generator=generator)
         energy = float((sample * sample).sum())
         relative_mse = {0: 1.0}
-        for width in key[0]:
+        for width in widths:
             if width == 0:
                 continue
             quantizer = IntQuantizer(
@@ -179,7 +173,6 @@ class QuantisationNoise:
             restored = quantizer.dequantize(quantizer.quantize(sample))
             relative_mse[width] = float(((sample - restored) ** 2).sum()) / energy
         noise = cls(relative_mse=relative_mse)
-        cls.memo[key] = noise
         log.info("calibrated quantisation noise %s", relative_mse)
         return noise
 

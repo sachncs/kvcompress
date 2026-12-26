@@ -281,9 +281,22 @@ class Compressor(abc.ABC):
     def decode(cls, payload: Payload) -> torch.Tensor:
         """Reconstruct any payload by dispatching on ``payload.method``.
 
+        Uses a default-configured instance of the payload's method: payloads
+        record everything decoding needs, so no options are required.
+
         Raises:
             SerializationError: if the payload layout version is not current.
             UnsupportedMethodError: if ``payload.method`` is not registered.
+        """
+        cls.check_version(payload)
+        return cls.resolve(payload.method)().reconstruct(payload)
+
+    @staticmethod
+    def check_version(payload: Payload) -> None:
+        """Reject payloads written with another layout version.
+
+        Raises:
+            SerializationError: if ``payload.format_version`` is not current.
         """
         if payload.format_version != FORMAT_VERSION:
             raise SerializationError(
@@ -291,16 +304,22 @@ class Compressor(abc.ABC):
                 f"(expected {FORMAT_VERSION}) for method {payload.method!r}",
                 hint="recompress the cache with the current kvfold version",
             )
-        return cls.resolve(payload.method).reconstruct(payload)
 
     # ------------------------------------------------------------------
     # Contract
     # ------------------------------------------------------------------
 
-    @classmethod
     @abc.abstractmethod
-    def reconstruct(cls, payload: Payload) -> torch.Tensor:
-        """Rebuild one tensor from a payload produced by this method."""
+    def reconstruct(self, payload: Payload) -> torch.Tensor:
+        """Rebuild one tensor from a payload produced by this method.
+
+        Args:
+            payload: a current-format payload whose ``method`` is this
+                compressor's.
+
+        Returns:
+            The reconstructed tensor in the payload's shape and dtype.
+        """
 
     @abc.abstractmethod
     def encode(self, x: torch.Tensor, kind: str) -> Payload:
@@ -322,8 +341,25 @@ class Compressor(abc.ABC):
     def restore(
         self, key_payload: Payload, value_payload: Payload
     ) -> tuple[torch.Tensor, torch.Tensor]:
-        """Inverse of :meth:`compress`."""
-        return self.decode(key_payload), self.decode(value_payload)
+        """Inverse of :meth:`compress`, reusing this instance's state (e.g. caches).
+
+        Raises:
+            SerializationError: if a payload layout version is not current.
+            UnsupportedMethodError: if a payload's method is not registered.
+        """
+        return self.decode_own(key_payload), self.decode_own(value_payload)
+
+    def decode_own(self, payload: Payload) -> torch.Tensor:
+        """Decode with this instance when it produced ``payload``'s method, else :meth:`decode`.
+
+        Raises:
+            SerializationError: if the payload layout version is not current.
+            UnsupportedMethodError: if ``payload.method`` is not registered.
+        """
+        if payload.method != self.method:
+            return self.decode(payload)
+        self.check_version(payload)
+        return self.reconstruct(payload)
 
     # ------------------------------------------------------------------
     # Helpers shared by subclasses

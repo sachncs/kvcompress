@@ -72,8 +72,7 @@ class IntQuant(Compressor):
             data,
         )
 
-    @classmethod
-    def reconstruct(cls, payload: Payload) -> torch.Tensor:
+    def reconstruct(self, payload: Payload) -> torch.Tensor:
         """Dequantise using the settings recorded in the payload."""
         meta = payload.metadata
         quantizer = IntQuantizer(

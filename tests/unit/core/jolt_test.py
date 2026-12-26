@@ -80,7 +80,7 @@ class TestJolt:
         assert payload.metadata["bits"] == 0
         assert set(payload.data) == {"core", "core_scale", "u_token", "u_feature"}
         # Rank (6, 6) captures the rank-6 signal; what remains is the 5 % noise.
-        assert relative_error(Jolt.reconstruct(payload), kv[0]) < 0.1
+        assert relative_error(Jolt().reconstruct(payload), kv[0]) < 0.1
 
     def test_error_decreases_as_ratio_relaxes(
         self,
@@ -103,8 +103,8 @@ class TestJolt:
         # Full-rank fp16 factors leave ~1e-3 cast error; an 8-bit residual of that
         # error shrinks it by about two orders of magnitude.
         assert (
-            relative_error(Jolt.reconstruct(with_residual), x)
-            < relative_error(Jolt.reconstruct(without), x) / 10
+            relative_error(Jolt().reconstruct(with_residual), x)
+            < relative_error(Jolt().reconstruct(without), x) / 10
         )
 
     def test_rank_zero_pick_is_plain_quantisation(
@@ -115,12 +115,12 @@ class TestJolt:
         assert "core" not in payload.data
         assert payload.metadata["r_token"] == payload.metadata["r_feature"] == 0
         # A rotated 8-bit quantiser on Gaussian data: ~0.009.
-        assert relative_error(Jolt.reconstruct(payload), x) < 0.015
+        assert relative_error(Jolt().reconstruct(payload), x) < 0.015
 
     def test_single_tensor_encode(self, kv: tuple[torch.Tensor, torch.Tensor]) -> None:
         payload = Jolt(ratio=3.0).encode(kv[0], "value")
         assert payload.bytes_original / payload.bytes_compressed >= 3.0
-        assert Jolt.reconstruct(payload).shape == kv[0].shape
+        assert Jolt().reconstruct(payload).shape == kv[0].shape
 
     def test_metadata(self, kv: tuple[torch.Tensor, torch.Tensor]) -> None:
         payload, _ = Jolt(ratio=3.0, dtype=torch.bfloat16).compress(*kv)
@@ -138,8 +138,8 @@ class TestJolt:
         large = unit * 1e5
         jolt = Jolt()
         pick = Pick(8, 8, 0, 0, 0.0)
-        restored_unit = Jolt.reconstruct(jolt.encode_pick(unit, "key", pick))
-        restored_large = Jolt.reconstruct(jolt.encode_pick(large, "key", pick))
+        restored_unit = Jolt().reconstruct(jolt.encode_pick(unit, "key", pick))
+        restored_large = Jolt().reconstruct(jolt.encode_pick(large, "key", pick))
         assert bool(torch.isfinite(restored_large).all())
         # Core entries near 1e5 * sqrt(n) overflow fp16 (max 65504) unless scaled;
         # with the float32 core scale the error is scale invariant (rank-only).
@@ -189,7 +189,7 @@ class TestJolt:
 
         errors = [
             sum(
-                Jolt.relative_error(x, payload) * float(x.square().sum())
+                Jolt().relative_error(x, payload) * float(x.square().sum())
                 for x, payload in zip((key, value), payloads, strict=True)
             )
             for payloads in (full_payloads, plain_payloads)
@@ -204,13 +204,13 @@ class TestJolt:
         relative_error: Callable[[torch.Tensor, torch.Tensor], float],
     ) -> None:
         payload = Jolt().encode_pick(kv[0], "key", Pick(4, 4, 2, 0, 0.0))
-        measured = relative_error(Jolt.reconstruct(payload), kv[0]) ** 2
-        assert Jolt.relative_error(kv[0], payload) == pytest.approx(measured, rel=1e-4)
+        measured = relative_error(Jolt().reconstruct(payload), kv[0]) ** 2
+        assert Jolt().relative_error(kv[0], payload) == pytest.approx(measured, rel=1e-4)
 
     def test_relative_error_of_silent_tensor_is_zero(self) -> None:
         silent = torch.zeros(1, 4, 4)
         payload = Jolt().encode_pick(silent, "key", Pick(1, 1, 0, 0, 0.0))
-        assert Jolt.relative_error(silent, payload) == 0.0
+        assert Jolt().relative_error(silent, payload) == 0.0
 
     def test_summary(self, kv: tuple[torch.Tensor, torch.Tensor]) -> None:
         payload = Jolt().encode_pick(kv[0], "key", Pick(5, 3, 4, 0, 0.0))
@@ -249,7 +249,7 @@ class TestJolt:
         payload = jolt.encode_pick(x, "key", Pick(0, 0, 8, 0, 0.0))
         noise = jolt.calibrate(x, "key", Spectrum.from_tensor(x))
         assert noise.raw_mse is not None
-        assert noise.raw_mse[8] == pytest.approx(Jolt.relative_error(x, payload), rel=1e-6)
+        assert noise.raw_mse[8] == pytest.approx(Jolt().relative_error(x, payload), rel=1e-6)
 
     def test_float16_with_large_norm_does_not_overflow(self) -> None:
         # Leading core entry is ~ ‖X‖ per head = 300 · sqrt(4096 · 16) ≈ 77000 > fp16 max.
@@ -259,7 +259,7 @@ class TestJolt:
             key, value = Jolt(ratio=ratio).compress(x, x)
             restored, _ = Jolt(ratio=ratio).restore(key, value)
             assert torch.isfinite(restored).all()
-            assert Jolt.relative_error(x, key) < 1e-2
+            assert Jolt().relative_error(x, key) < 1e-2
 
     def test_grouped_quantiser_on_head_dim_not_dividing_128(self) -> None:
         x = torch.randn(2, 32, 80, generator=torch.Generator().manual_seed(0))

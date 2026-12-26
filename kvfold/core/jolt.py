@@ -38,7 +38,7 @@ from kvfold.core.budget import (
     QuantisationNoise,
     Spectrum,
 )
-from kvfold.core.jl import Distribution
+from kvfold.core.jl import Distribution, ProjectionCache
 from kvfold.core.residual import ResidualCodec
 from kvfold.core.tucker import PartialTucker, Tucker
 from kvfold.errors import AllocatorNoFeasibleError
@@ -62,6 +62,9 @@ class Jolt(Compressor):
         group_size: per-row residual group size when not per-channel.
         seed: base seed for residual rotations.
         allocator: budget allocator; defaults to :class:`Bisect` at ``ratio``.
+        projections: rotation cache shared by this instance's codecs, for
+            encoding and :meth:`restore` alike.
+        calibrations: Gaussian noise models, one per head dimension.
     """
 
     method: ClassVar[str] = "jolt"
@@ -81,6 +84,12 @@ class Jolt(Compressor):
     group_size: int | None = None
     seed: int = 0
     allocator: Allocator | None = field(default=None, repr=False)
+    projections: ProjectionCache = field(
+        default_factory=ProjectionCache, init=False, compare=False, repr=False
+    )
+    calibrations: dict[int, QuantisationNoise] = field(
+        default_factory=dict, init=False, compare=False, repr=False
+    )
 
     def __post_init__(self) -> None:
         """Validate options and build the default allocator."""
@@ -125,14 +134,21 @@ class Jolt(Compressor):
         )
 
     def noise(self, features: int) -> QuantisationNoise:
-        """Gaussian-calibrated noise for ``features``-wide rows, for unmeasured cells."""
-        return QuantisationNoise.calibrate(
-            self.bits,
-            symmetric=self.symmetric,
-            per_channel=self.per_channel,
-            group_size=self.group_size,
-            features=features,
-        )
+        """Gaussian-calibrated noise for ``features``-wide rows, for unmeasured cells.
+
+        Calibrated once per width and kept in :attr:`calibrations`.
+        """
+        noise = self.calibrations.get(features)
+        if noise is None:
+            noise = QuantisationNoise.calibrate(
+                self.bits,
+                symmetric=self.symmetric,
+                per_channel=self.per_channel,
+                group_size=self.group_size,
+                features=features,
+            )
+            self.calibrations[features] = noise
+        return noise
 
     def codec(self, bits: int, kind: str) -> ResidualCodec:
         """Residual codec for one side at ``bits``."""
@@ -143,6 +159,7 @@ class Jolt(Compressor):
             symmetric=self.symmetric,
             per_channel=self.per_channel,
             group_size=self.group_size,
+            projections=self.projections,
         )
 
     def cell_seed(self, kind: str) -> int:
@@ -300,14 +317,13 @@ class Jolt(Compressor):
             metadata.update(codec.metadata())
         return self.package(x, metadata, stored)
 
-    @classmethod
-    def relative_error(cls, x: torch.Tensor, payload: Payload) -> float:
+    def relative_error(self, x: torch.Tensor, payload: Payload) -> float:
         """Measured squared relative error of ``payload`` against ``x``."""
         source = x.float()
         energy = float(torch.linalg.vector_norm(source) ** 2)
         if energy <= 0.0:
             return 0.0
-        restored = cls.reconstruct(payload).float()
+        restored = self.reconstruct(payload).float()
         return float(torch.linalg.vector_norm(source - restored) ** 2) / energy
 
     @staticmethod
@@ -335,13 +351,12 @@ class Jolt(Compressor):
         )
         return PartialTucker.reconstruct(factors, shape)
 
-    @classmethod
-    def reconstruct(cls, payload: Payload) -> torch.Tensor:
+    def reconstruct(self, payload: Payload) -> torch.Tensor:
         """Tucker reconstruction plus the decoded residual, cast to the input dtype."""
         shape = tuple(int(size) for size in payload.shape)
         device = next(iter(payload.data.values())).device
-        restored = cls.expand(payload.data, shape, device)
-        codec = ResidualCodec.from_metadata(payload.metadata)
+        restored = self.expand(payload.data, shape, device)
+        codec = ResidualCodec.from_metadata(payload.metadata, self.projections)
         if codec is not None:
             restored = restored + codec.decode(payload.data, (shape[0], shape[1], shape[2]))
         return restored.to(payload.dtype)

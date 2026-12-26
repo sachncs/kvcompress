@@ -111,8 +111,7 @@ class Float8(Compressor):
             {"codes": codes.contiguous(), "scale": scale.contiguous()},
         )
 
-    @classmethod
-    def reconstruct(cls, payload: Payload) -> torch.Tensor:
+    def reconstruct(self, payload: Payload) -> torch.Tensor:
         """Bitcast back to FP8, upcast and rescale."""
         meta = payload.metadata
         fmt = Float8Format(meta["variant"])

@@ -41,7 +41,7 @@ through `kvfold.__getattr__`.
 | `Allocator` | `core/budget.py` | chooses one candidate per cell under a byte budget (`Bisect`, `Greedy`) |
 | `CostModel`, `Spectrum`, `QuantisationNoise` | `core/budget.py` | exact bytes, measured spectra, measured noise |
 | `ResidualCodec` | `core/residual.py` | rotate + quantise; `stored_bytes` equals what `encode` writes |
-| `Projector`, `ProjectionCache` | `core/jl.py` | seeded orthonormal rotations, bounded LRU memo |
+| `Projector`, `ProjectionCache` | `core/jl.py` | seeded orthonormal rotations; bounded LRU memo owned by each `Jolt` |
 | `Decomposer` | `core/svd.py` | `Exact` or `Randomized` truncated SVD |
 | `PartialTucker` | `core/tucker.py` | ST-HOSVD with the head mode pinned |
 | `CacheBackend` | `store/ports.py` | storage protocol implemented by `Cache` and `Pool` |

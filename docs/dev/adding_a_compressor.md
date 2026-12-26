@@ -14,8 +14,11 @@ Implement two methods:
   `kind` is `"key"` or `"value"` (use it to derive independent seeds). Wrap
   the result with `self.package(x, metadata, data)`, which stamps
   `format_version` and the byte counts.
-- `reconstruct(cls, payload) -> torch.Tensor` (a `classmethod`): rebuild the
-  tensor from the payload alone, in the original shape and dtype.
+- `reconstruct(self, payload) -> torch.Tensor`: rebuild the tensor from the
+  payload alone, in the original shape and dtype. `restore` calls it on the
+  compressor that encoded the payload, so instance caches are reused;
+  `Compressor.decode(payload)` calls it on a default-constructed instance, so
+  every field needs a default and decoding must not depend on options.
 
 Every tensor needed to decode goes in `data` (it is counted by
 `Payload.bytes_compressed`); every scalar goes in `metadata`.
@@ -52,8 +55,7 @@ class TokenStride(Compressor):
         kept = x[:, :: self.stride].contiguous()
         return self.package(x, {"stride": self.stride}, {"kept": kept})
 
-    @classmethod
-    def reconstruct(cls, payload: Payload) -> torch.Tensor:
+    def reconstruct(self, payload: Payload) -> torch.Tensor:
         """Repeat each kept token ``stride`` times and trim to length."""
         stride = int(payload.metadata["stride"])
         tokens = int(payload.shape[1])

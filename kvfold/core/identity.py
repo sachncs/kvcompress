@@ -27,8 +27,7 @@ class Pass(Compressor):
         log.debug("pass %s shape=%s", kind, tuple(x.shape))
         return self.package(x, {}, {"value": x.contiguous()})
 
-    @classmethod
-    def reconstruct(cls, payload: Payload) -> torch.Tensor:
+    def reconstruct(self, payload: Payload) -> torch.Tensor:
         """Return the stored tensor."""
         restored: torch.Tensor = payload.data["value"]
         return restored

@@ -71,8 +71,7 @@ class Low(Compressor):
             },
         )
 
-    @classmethod
-    def reconstruct(cls, payload: Payload) -> torch.Tensor:
+    def reconstruct(self, payload: Payload) -> torch.Tensor:
         """``U · diag(S) · Vh`` reshaped to the original tensor."""
         u = payload.data["u"].to(torch.float32)
         s = payload.data["s"].to(torch.float32)

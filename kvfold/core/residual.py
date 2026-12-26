@@ -17,12 +17,12 @@ equals the bytes it writes, so the allocator's cost model is exact.
 from __future__ import annotations
 
 import logging
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any
 
 import torch
 
-from kvfold.core.jl import CACHE, Distribution
+from kvfold.core.jl import Distribution, ProjectionCache
 from kvfold.core.quant import IntQuantizer, QuantizedTensor
 
 __all__ = ["ResidualCodec"]
@@ -42,6 +42,9 @@ class ResidualCodec:
         symmetric: symmetric (mid-rise) or asymmetric quantisation.
         per_channel: one scale per rotated channel.
         group_size: per-row group size when not per-channel.
+        projections: cache the rotation is drawn from; share one across
+            codecs (as :class:`~kvfold.core.jolt.Jolt` does) to build each
+            rotation once.
     """
 
     bits: int
@@ -50,6 +53,9 @@ class ResidualCodec:
     symmetric: bool = True
     per_channel: bool = True
     group_size: int | None = None
+    projections: ProjectionCache = field(
+        default_factory=lambda: ProjectionCache(capacity=4), compare=False, repr=False
+    )
 
     @property
     def quantizer(self) -> IntQuantizer:
@@ -62,8 +68,19 @@ class ResidualCodec:
         )
 
     @classmethod
-    def from_metadata(cls, metadata: dict[str, Any]) -> ResidualCodec | None:
-        """Rebuild the codec recorded in payload ``metadata`` (``None`` if no residual)."""
+    def from_metadata(
+        cls, metadata: dict[str, Any], projections: ProjectionCache | None = None
+    ) -> ResidualCodec | None:
+        """Rebuild the codec recorded in payload ``metadata`` (``None`` if no residual).
+
+        Args:
+            metadata: payload metadata written by :meth:`metadata`.
+            projections: cache to draw the rotation from; a private one when
+                ``None``.
+
+        Returns:
+            The codec, or ``None`` when the payload has no residual.
+        """
         bits = int(metadata.get("residual_bits", 0))
         if bits == 0:
             return None
@@ -75,6 +92,7 @@ class ResidualCodec:
             symmetric=bool(metadata["residual_symmetric"]),
             per_channel=bool(metadata["residual_per_channel"]),
             group_size=None if group_size is None else int(group_size),
+            projections=projections or ProjectionCache(capacity=4),
         )
 
     def metadata(self) -> dict[str, Any]:
@@ -95,7 +113,7 @@ class ResidualCodec:
 
     def rotation(self, features: int, device: torch.device) -> torch.Tensor:
         """Return the cached orthogonal ``(features, features)`` rotation."""
-        projection = CACHE.get_or_build(
+        projection = self.projections.get_or_build(
             features,
             features,
             distribution=self.distribution,

@@ -155,18 +155,24 @@ class TestQuantisationNoise:
         assert values[1] < 0.15
         assert values[3] < 1e-4
 
-    def test_memoised(self) -> None:
-        first = QuantisationNoise.calibrate((8, 2, 2))
-        assert QuantisationNoise.calibrate((2, 8)) is first
-        assert QuantisationNoise.calibrate((2, 8), symmetric=False) is not first
+    def test_duplicate_widths_calibrate_once_each(self) -> None:
+        assert QuantisationNoise.calibrate((8, 2, 2)) == QuantisationNoise.calibrate((2, 8))
+        symmetric = QuantisationNoise.calibrate((2, 8))
+        assert QuantisationNoise.calibrate((2, 8), symmetric=False) != symmetric
+
+    def test_jolt_keeps_one_calibration_per_width(self) -> None:
+        from kvfold.core import Jolt
+
+        jolt = Jolt()
+        assert jolt.noise(64) is jolt.noise(64)
+        assert jolt.noise(32) is not jolt.noise(64)
+        assert Jolt().noise(64) is not jolt.noise(64)
 
     def test_calibration_is_independent_of_global_rng(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        monkeypatch.setattr(QuantisationNoise, "memo", {})
         torch.manual_seed(1)
         first = QuantisationNoise.calibrate((2, 4)).relative_mse
-        monkeypatch.setattr(QuantisationNoise, "memo", {})
         torch.manual_seed(2)
         before = torch.get_rng_state()
         second = QuantisationNoise.calibrate((2, 4)).relative_mse
@@ -521,7 +527,6 @@ class TestEdgeContracts:
     def test_calibration_measures_the_documented_sample(
         self, monkeypatch: pytest.MonkeyPatch, options: dict[str, object]
     ) -> None:
-        monkeypatch.setattr(QuantisationNoise, "memo", {})
         noise = QuantisationNoise.calibrate((2, 4), **options)  # type: ignore[arg-type]
         sample = torch.randn(4096, 128, generator=torch.Generator().manual_seed(0))
         energy = float((sample * sample).sum())

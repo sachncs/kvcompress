@@ -34,7 +34,6 @@ import torch
 from kvfold.errors import ShapeError
 
 __all__ = [
-    "CACHE",
     "Distribution",
     "Gaussian",
     "Projection",
@@ -327,7 +326,3 @@ class ProjectionCache:
             self.hits = 0
             self.misses = 0
         log.info("projection cache cleared")
-
-
-CACHE: ProjectionCache = ProjectionCache()
-"""Process-wide projection cache shared by the residual codec."""

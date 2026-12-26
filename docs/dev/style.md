@@ -60,9 +60,9 @@ flattened view.
 
 ## State and randomness
 
-- No hidden global mutable state. The two process-wide objects, the
-  compressor catalogue and the projection cache, are explicit, documented and
-  thread-safe.
+- No hidden global mutable state. The one process-wide object, the
+  compressor catalogue, is explicit and documented. Caches (rotations,
+  noise calibrations) belong to the compressor instance that uses them.
 - Anything random takes a seed and uses its own `torch.Generator`; never
   consume the caller's global RNG stream.
 

@@ -106,6 +106,11 @@ algorithm. Results produced by JoLT or Flash with 0.2 are not meaningful (see
   than rotated quantisation at equal bytes in reconstruction error. On
   perplexity, `int4` still beats JoLT at the same ratio
   (see `docs/research/results.md`).
+- `Compressor.reconstruct` is an instance method. `restore` reuses the
+  encoding instance's state; `Compressor.decode` uses a default instance.
+  The projection cache (`Jolt.projections`) and Gaussian noise calibrations
+  (`Jolt.calibrations`) are owned by each `Jolt` instead of module or class
+  globals; `kvfold.core.jl.CACHE` and `QuantisationNoise.memo` are removed.
 - `Compression.cache()` returns a compressed cache for direct forward passes;
   `Compression.enable` accepts no rate (compressor default) and ignores one
   with a warning for fixed-rate methods.

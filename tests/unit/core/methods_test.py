@@ -111,7 +111,7 @@ class TestIntQuant:
         payload, _ = compressor.compress(*kv)
         assert "offset" in payload.data
         # Asymmetric 4-bit is within 10 % of symmetric (0.11 measured).
-        assert relative_error(Int4.reconstruct(payload), kv[0]) < 0.12
+        assert relative_error(Int4().reconstruct(payload), kv[0]) < 0.12
 
     def test_group_layout(
         self,
@@ -123,7 +123,7 @@ class TestIntQuant:
         assert payload.data["scale"].numel() == 4 * 64 * 4
         assert payload.metadata["group_size"] == 8
         # Groups of 8 track local range better than per-channel (0.0071).
-        assert relative_error(Int8.reconstruct(payload), kv[0]) < 0.01
+        assert relative_error(Int8().reconstruct(payload), kv[0]) < 0.01
 
     @pytest.mark.parametrize("dtype", [torch.float16, torch.bfloat16])
     def test_restores_input_dtype(
@@ -163,7 +163,7 @@ class TestFloat8:
         values = payload.data["codes"].view(torch.float8_e4m3fn).float()
         assert torch.equal(torch.sign(values.reshape(-1)), torch.tensor([-1.0, -1.0, 1.0, 1.0]))
         # Per-tensor scale maps 2.0 to 448; the e4m3 grid holds all four values.
-        assert torch.allclose(Float8.reconstruct(payload), x)
+        assert torch.allclose(Float8().reconstruct(payload), x)
 
     def test_ratio_on_fp32(
         self, kv: tuple[torch.Tensor, torch.Tensor], joint_ratio: Callable[..., float]
@@ -186,7 +186,7 @@ class TestFloat8:
         payload, _ = Float8(per_channel=per_channel, group_size=group_size).compress(*kv)
         assert payload.data["scale"].numel() == scales
         # e4m3 relative precision is independent of the scale granularity here.
-        assert relative_error(Float8.reconstruct(payload), kv[0]) < 0.07
+        assert relative_error(Float8().reconstruct(payload), kv[0]) < 0.07
 
     def test_restores_input_dtype(self, kv: tuple[torch.Tensor, torch.Tensor]) -> None:
         key, value = (tensor.half() for tensor in kv)

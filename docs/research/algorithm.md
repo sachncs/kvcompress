@@ -74,9 +74,9 @@ derive the generator seed. A rotation drawn straight from
 `torch.manual_seed(seed)` would come from the same stream users seed their own
 data with (seed 0 is everyone's default), so the rotation could be a function
 of the very tensor it rotates. Keys use seed `2·seed`, values `2·seed + 1`
-(`Jolt.cell_seed`). Matrices are memoised in a bounded LRU
-(`ProjectionCache`, 256 entries by default); only the seed is stored in the
-payload.
+(`Jolt.cell_seed`). Each `Jolt` instance memoises its matrices in its own
+bounded LRU (`Jolt.projections`, a `ProjectionCache` of 256 entries), shared
+by encoding and `restore`; only the seed is stored in the payload.
 
 ```python
 import torch

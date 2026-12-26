@@ -8,7 +8,7 @@ from concurrent.futures import ThreadPoolExecutor
 import pytest
 import torch
 
-from kvfold.core.jl import CACHE, Gaussian, Projection, ProjectionCache, Projector, Rademacher
+from kvfold.core.jl import Gaussian, Projection, ProjectionCache, Projector, Rademacher
 from kvfold.errors import ShapeError
 
 PROJECTORS = [Gaussian(), Rademacher()]
@@ -16,7 +16,7 @@ PROJECTORS = [Gaussian(), Rademacher()]
 
 @pytest.fixture
 def cache() -> ProjectionCache:
-    """A fresh, empty cache isolated from the process-wide :data:`CACHE`."""
+    """A fresh, empty cache."""
     return ProjectionCache()
 
 
@@ -230,8 +230,18 @@ class TestProjectionCache:
         assert cache.info()["size"] == 32
         assert [result.seed for result in results] == list(range(32))
 
-    def test_module_cache_is_a_projection_cache(self) -> None:
-        assert isinstance(CACHE, ProjectionCache)
+    def test_jolt_shares_one_cache_across_its_codecs(self) -> None:
+        from kvfold.core import Jolt
+
+        jolt = Jolt(ratio=3.0)
+        x = torch.randn(2, 32, 16, generator=torch.Generator().manual_seed(0))
+        key, value = jolt.compress(x, x)
+        jolt.restore(key, value)
+        info = jolt.projections.info()
+        # One rotation per side (key and value seeds), reused on restore.
+        assert info["misses"] == 2
+        assert info["hits"] > 0
+        assert Jolt(ratio=3.0).projections is not jolt.projections
 
 
 class TestProjectionCacheBounds:

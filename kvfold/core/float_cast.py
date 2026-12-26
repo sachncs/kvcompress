@@ -27,8 +27,7 @@ class FloatCast(Compressor):
         log.debug("%s cast %s shape=%s", self.method, kind, tuple(x.shape))
         return self.package(x, {}, {"value": x.to(self.storage_dtype).contiguous()})
 
-    @classmethod
-    def reconstruct(cls, payload: Payload) -> torch.Tensor:
+    def reconstruct(self, payload: Payload) -> torch.Tensor:
         """Cast the stored tensor back to the original dtype."""
         restored: torch.Tensor = payload.data["value"].to(payload.dtype)
         return restored
