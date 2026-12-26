@@ -19,20 +19,25 @@ errors:
 | 8x | 0.292 / 0.327 / 0.389 at 8.08x to 8.15x | `int2` 0.457 / 0.419 / 0.381 at 7.96x | 0.294 / 0.323 / 0.362 |
 
 Model quality is a different matter. WikiText-2 perplexity (see
-[Measured results](../research/results.md#perplexity); ratios relative to a
+[Measured results](../research/results.md#perplexity-at-equal-memory); ratios relative to a
 float32 cache):
 
-| Ratio | GPT-2 small | TinyLlama 1.1B |
+| Ratio | GPT-2 small (31.40 uncompressed) | TinyLlama 1.1B (11.005) |
 |---|---|---|
-| 4x | `int8` **26.22**, `jolt` 26.35 | `int8` 9.97, `jolt` **9.96** |
-| 8x | `int4` **27.69**, `jolt` 31.58 | `int4` **13.08**, `jolt` 18.99 |
+| ~4x | `int8` **31.40**, `jolt` 31.46 | `int8` 11.003, `jolt` **11.002** |
+| ~8x | `int4` **31.51**, `jolt` 32.93 | `int4` **11.039**, `jolt` 11.185 |
+| ~16x | `int2` **34.12**, `jolt` 39.48 | `int2` **11.976**, `jolt` 13.323 |
+
+These use the default `sinks=0.2`, which stores attention-sink tokens
+exactly. With `sinks=None` the same `int4` scores 13.52 on TinyLlama and
+`int2` 709, so keep the default unless you are reproducing the paper.
 
 Reading it:
 
-- **If a plain quantiser exists at your ratio, use it.** `int8` is about
-  lossless at 2x relative to float16. At equal memory JoLT has lower
-  reconstruction error than every quantiser (last column), but `int4` at
-  about 4x relative to float16 still beats it on perplexity.
+- **If a plain quantiser exists at your ratio, use it.** `int8` and `int4`
+  are about lossless relative to float32 with exact sinks. At equal memory
+  JoLT has lower reconstruction error than every quantiser (last column of
+  the table above), but the quantisers still win on perplexity.
 - **Compare at equal memory.** A quantiser lands just under its round ratio
   (`int4` is 3.99x), so `ratio=4.0` gives JoLT slightly less memory than
   `int4`. Pass the quantiser's achieved ratio for a fair comparison.

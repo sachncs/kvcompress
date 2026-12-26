@@ -142,18 +142,25 @@ Error is the relative Frobenius error.
 | 11 | `jolt=int4` | 3.99x | 0.107 | 0.140 |
 | 11 | `low@4x` | 4.18x | 0.613 | 0.732 |
 
-WikiText-2 perplexity (4 chunks of 512 tokens; the second half of each chunk
-is scored against a compressed cache of the first; ratios relative to the
-models' float32 cache):
+WikiText-2 perplexity (16 chunks of 512 tokens; the second half of each
+chunk is scored against a compressed cache of the first; ratios relative to
+the models' float32 cache). "Sinks exact" is the default: attention-sink
+tokens are stored exactly (see [Attention sinks](docs/research/sinks.md));
+"sinks compressed" is the paper's setting, `sinks=None`.
 
-| Ratio | Contender | GPT-2 small | TinyLlama 1.1B |
-|---|---|---:|---:|
-| 1x | uncompressed | 26.21 | 9.96 |
-| 4x | `int8` / `jolt` | **26.22** / 26.35 | 9.97 / **9.96** |
-| 8x | `int4` / `jolt` | **27.69** / 31.58 | **13.08** / 18.99 |
-| 16x | `int2` / `jolt` | 61.24 / **47.31** | **712.96** / 33999.61 |
+| Ratio | Contender | GPT-2, sinks compressed | GPT-2, sinks exact | TinyLlama, sinks compressed | TinyLlama, sinks exact |
+|---|---|---:|---:|---:|---:|
+| 1x | uncompressed | 31.40 | 31.40 | 11.005 | 11.005 |
+| ~4x | `int8` | 31.41 | **31.40** | 11.008 | 11.003 |
+| ~4x | `jolt` | 31.52 | 31.46 | 11.021 | **11.002** |
+| ~8x | `int4` | 33.20 | **31.51** | 13.520 | **11.039** |
+| ~8x | `jolt` | 35.06 | 32.93 | 17.840 | 11.185 |
+| ~16x | `int2` | 65.65 | **34.12** | 708.878 | **11.976** |
+| ~16x | `jolt` | 51.10 | 39.48 | 7522.789 | 13.323 |
 
 Each pair has equal memory: JoLT was given the quantiser's achieved ratio.
+Exact sinks cost a few percent of memory (`int4` lands at 7.7x to 7.9x
+instead of 8.0x).
 
 What the numbers say:
 
@@ -162,10 +169,15 @@ What the numbers say:
 - JoLT reaches ratios the integer quantisers cannot (3x, 6x, ...) and, at
   equal memory, has lower or equal *reconstruction error* than every integer
   quantiser on all six captured GPT-2 and TinyLlama layers.
-- **Reconstruction error is not model quality.** At 8x and equal memory,
-  `int4` beats JoLT on perplexity on both models, and at 16x JoLT wrecks
-  TinyLlama far worse than `int2`. When a plain quantiser exists at your
-  ratio, prefer it; use JoLT for the ratios in between.
+- **Attention sinks decide model quality.** A few tokens per layer take most
+  of the attention while their values are tiny, and every quantiser ruins
+  them. Storing them exactly, kvfold's default and not part of the paper,
+  takes TinyLlama `int2` from perplexity 709 to 12.0 and `int4` from 13.5 to
+  11.04, against 11.005 uncompressed.
+- **Reconstruction error is not model quality.** Even with exact sinks, at
+  equal memory `int4` and `int2` beat JoLT on perplexity on both models; at
+  ~4x JoLT ties `int8`. When a plain quantiser exists at your ratio, prefer
+  it; use JoLT for the ratios in between.
 - Compare at equal memory: quantisers land just under round ratios (`int4`
   is 3.99x), so JoLT at exactly 4x has slightly less memory. With that 1%
   less, JoLT loses on layer 11 (0.152 against 0.131); with `int4`'s exact

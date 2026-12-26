@@ -5,6 +5,8 @@
   calibration and the closed-loop check.
 - [Measured results](results.md): reconstruction error, memory and speed on
   captured GPT-2 K/V, with provenance and an honest reading.
+- [Attention sinks](sinks.md): why perplexity disagreed with reconstruction
+  error, and how storing sink tokens exactly fixes it for every method.
 - [Extending JoLT](extending.md): the variation points (decomposer,
   allocator, rotation, storage backend) and how to use them.
 

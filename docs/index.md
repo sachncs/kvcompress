@@ -48,8 +48,11 @@ On captured GPT-2 small K/V (layers 0, 5, 11; 256 tokens; float16) JoLT beats
 the integer quantisers at rates they cannot hit, has lower reconstruction
 error than plain quantisation at equal bytes, and is far better than plain
 low-rank SVD. Lower reconstruction error is not lower perplexity, though:
-at 8x `int4` beats JoLT on WikiText-2 perplexity on GPT-2 and TinyLlama. The
-cache of real text is not strongly low-rank. Details
+at equal memory `int4` beats JoLT on WikiText-2 perplexity on GPT-2 and
+TinyLlama. What decides perplexity is a handful of attention-sink tokens;
+storing them exactly (the default, beyond the paper) takes TinyLlama `int4`
+from 13.5 to 11.04 against 11.005 uncompressed, and `int2` from 709 to 12.0.
+The cache of real text is not strongly low-rank. Details
 and every number are in [Measured results](research/results.md).
 
 ## Out of scope

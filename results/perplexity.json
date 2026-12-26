@@ -7,8 +7,8 @@
     "platform": "macOS-26.7.6-arm64-arm-64bit",
     "cuda": null,
     "threads": 6,
-    "git_commit": "9eb36bb3139d67485b4027d559a65dbded623f57",
-    "created": "2026-12-26T18:36:05+00:00",
+    "git_commit": "695ad8b6ac155bc5f3c6b58ee74d9555960aa72d",
+    "created": "2026-12-26T20:31:34+00:00",
     "extra": {
       "benchmark": "perplexity"
     }
@@ -16,107 +16,221 @@
   "parameters": {
     "corpus": "WikiText-2 raw test (Salesforce/wikitext, pinned Parquet)",
     "sequence_length": 512,
-    "chunks": 4,
+    "chunks": 16,
     "context": 0.5,
     "cache_dtype": "float32",
-    "protocol": "prefill the first half of each chunk into the compressed cache and score the continuation; JoLT and Flash get the quantiser's achieved ratio"
+    "protocol": "prefill the first half of each chunk into the compressed cache and score the continuation; JoLT and Flash get the quantiser's achieved ratio; sinks=None compresses attention-sink tokens, sinks=0.2 stores them exactly"
   },
   "results": [
     {
       "model": "gpt2",
       "method": "none",
+      "sinks": null,
       "ratio_achieved": 1.0,
-      "perplexity": 26.206
+      "perplexity": 31.399
     },
     {
       "model": "gpt2",
       "method": "int8",
+      "sinks": null,
       "ratio_achieved": 3.9974,
-      "perplexity": 26.223
+      "perplexity": 31.408
     },
     {
       "model": "gpt2",
       "method": "jolt=int8",
+      "sinks": null,
       "ratio_achieved": 3.9974,
-      "perplexity": 26.346
+      "perplexity": 31.52
     },
     {
       "model": "gpt2",
       "method": "int4",
+      "sinks": null,
       "ratio_achieved": 7.9896,
-      "perplexity": 27.69
+      "perplexity": 33.196
     },
     {
       "model": "gpt2",
       "method": "jolt=int4",
-      "ratio_achieved": 8.0773,
-      "perplexity": 31.578
+      "sinks": null,
+      "ratio_achieved": 8.0776,
+      "perplexity": 35.059
     },
     {
       "model": "gpt2",
       "method": "flash=int4",
-      "ratio_achieved": 8.0915,
-      "perplexity": 31.826
+      "sinks": null,
+      "ratio_achieved": 8.0776,
+      "perplexity": 35.081
     },
     {
       "model": "gpt2",
       "method": "int2",
+      "sinks": null,
       "ratio_achieved": 15.9584,
-      "perplexity": 61.242
+      "perplexity": 65.653
     },
     {
       "model": "gpt2",
       "method": "jolt=int2",
-      "ratio_achieved": 16.3182,
-      "perplexity": 47.312
+      "sinks": null,
+      "ratio_achieved": 16.2618,
+      "perplexity": 51.095
+    },
+    {
+      "model": "gpt2",
+      "method": "int8",
+      "sinks": 0.2,
+      "ratio_achieved": 3.978,
+      "perplexity": 31.396
+    },
+    {
+      "model": "gpt2",
+      "method": "jolt=int8",
+      "sinks": 0.2,
+      "ratio_achieved": 3.98,
+      "perplexity": 31.455
+    },
+    {
+      "model": "gpt2",
+      "method": "int4",
+      "sinks": 0.2,
+      "ratio_achieved": 7.8996,
+      "perplexity": 31.507
+    },
+    {
+      "model": "gpt2",
+      "method": "jolt=int4",
+      "sinks": 0.2,
+      "ratio_achieved": 7.9943,
+      "perplexity": 32.93
+    },
+    {
+      "model": "gpt2",
+      "method": "flash=int4",
+      "sinks": 0.2,
+      "ratio_achieved": 7.9943,
+      "perplexity": 32.935
+    },
+    {
+      "model": "gpt2",
+      "method": "int2",
+      "sinks": 0.2,
+      "ratio_achieved": 15.5786,
+      "perplexity": 34.115
+    },
+    {
+      "model": "gpt2",
+      "method": "jolt=int2",
+      "sinks": 0.2,
+      "ratio_achieved": 15.8983,
+      "perplexity": 39.475
     },
     {
       "model": "tinyllama",
       "method": "none",
+      "sinks": null,
       "ratio_achieved": 1.0,
-      "perplexity": 9.955
+      "perplexity": 11.005
     },
     {
       "model": "tinyllama",
       "method": "int8",
+      "sinks": null,
       "ratio_achieved": 3.9922,
-      "perplexity": 9.971
+      "perplexity": 11.008
     },
     {
       "model": "tinyllama",
       "method": "jolt=int8",
+      "sinks": null,
       "ratio_achieved": 3.9922,
-      "perplexity": 9.964
+      "perplexity": 11.021
     },
     {
       "model": "tinyllama",
       "method": "int4",
+      "sinks": null,
       "ratio_achieved": 7.9689,
-      "perplexity": 13.079
+      "perplexity": 13.52
     },
     {
       "model": "tinyllama",
       "method": "jolt=int4",
+      "sinks": null,
       "ratio_achieved": 7.9689,
-      "perplexity": 18.992
+      "perplexity": 17.84
     },
     {
       "model": "tinyllama",
       "method": "flash=int4",
+      "sinks": null,
       "ratio_achieved": 7.9689,
-      "perplexity": 19.266
+      "perplexity": 18.321
     },
     {
       "model": "tinyllama",
       "method": "int2",
+      "sinks": null,
       "ratio_achieved": 15.876,
-      "perplexity": 712.962
+      "perplexity": 708.878
     },
     {
       "model": "tinyllama",
       "method": "jolt=int2",
-      "ratio_achieved": 15.9737,
-      "perplexity": 33999.606
+      "sinks": null,
+      "ratio_achieved": 15.9711,
+      "perplexity": 7522.789
+    },
+    {
+      "model": "tinyllama",
+      "method": "int8",
+      "sinks": 0.2,
+      "ratio_achieved": 3.9344,
+      "perplexity": 11.003
+    },
+    {
+      "model": "tinyllama",
+      "method": "jolt=int8",
+      "sinks": 0.2,
+      "ratio_achieved": 3.948,
+      "perplexity": 11.002
+    },
+    {
+      "model": "tinyllama",
+      "method": "int4",
+      "sinks": 0.2,
+      "ratio_achieved": 7.7054,
+      "perplexity": 11.039
+    },
+    {
+      "model": "tinyllama",
+      "method": "jolt=int4",
+      "sinks": 0.2,
+      "ratio_achieved": 7.7671,
+      "perplexity": 11.185
+    },
+    {
+      "model": "tinyllama",
+      "method": "flash=int4",
+      "sinks": 0.2,
+      "ratio_achieved": 7.7671,
+      "perplexity": 11.192
+    },
+    {
+      "model": "tinyllama",
+      "method": "int2",
+      "sinks": 0.2,
+      "ratio_achieved": 14.7962,
+      "perplexity": 11.976
+    },
+    {
+      "model": "tinyllama",
+      "method": "jolt=int2",
+      "sinks": 0.2,
+      "ratio_achieved": 14.9525,
+      "perplexity": 13.323
     }
   ]
 }

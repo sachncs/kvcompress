@@ -150,32 +150,40 @@ have very different scales. Rotation before quantising hurts them, so JoLT
 measures, per tensor, whether to rotate (see
 [the algorithm](algorithm.md#rotate-or-not-per-cell)).
 
-## Perplexity
+## Perplexity at equal memory
 
-WikiText-2 raw test, the first 4 chunks of 512 tokens. In each chunk the
+WikiText-2 raw test, the first 16 chunks of 512 tokens. In each chunk the
 first 256 tokens are prefilled into the cache and the last 256 are scored
 against it (`PerplexityBenchmark.perplexity`). The models run in float32 on
 the CPU, so the ratios below are relative to a float32 cache: there `int8` is
-4x and `int4` is 8x. Measured at commit `9eb36bb`; JoLT and Flash were given
-the preceding quantiser's achieved ratio, so each pair has equal memory
-(`results/perplexity.json`).
+4x and `int4` is 8x. Measured at commit `695ad8b` through the `Compression`
+session; JoLT and Flash were given the preceding quantiser's achieved ratio,
+so each pair has equal memory (`results/perplexity.json`).
 
-| Ratio | Contender | GPT-2 small | TinyLlama 1.1B Chat v1.0 |
-|---|---|---:|---:|
-| 1x | uncompressed | 26.21 | 9.96 |
-| 4x | `int8` | 26.22 | 9.97 |
-| 4x | `jolt` | 26.35 | 9.96 |
-| 8x | `int4` | 27.69 | 13.08 |
-| 8x | `jolt` | 31.58 | 18.99 |
-| 8x | `flash` | 31.83 | 19.27 |
-| 16x | `int2` | 61.24 | 712.96 |
-| 16x | `jolt` | 47.31 | 33999.61 |
+Every pair runs twice: with attention-sink tokens compressed like the rest
+(`sinks=None`, the paper's setting) and stored exactly (`sinks=0.2`, the
+default; see [Attention sinks](sinks.md)). Exact sinks cost memory, so each
+pair's ratio is shown.
+
+| Pair | Contender | GPT-2, sinks compressed | GPT-2, sinks exact | TinyLlama, sinks compressed | TinyLlama, sinks exact |
+|---|---|---:|---:|---:|---:|
+| - | uncompressed | 31.40 | 31.40 | 11.005 | 11.005 |
+| `int8` | `int8` | 31.41 at 4.00x | **31.40** at 3.98x | 11.008 at 3.99x | 11.003 at 3.93x |
+| `int8` | `jolt` | 31.52 at 4.00x | 31.46 at 3.98x | 11.021 at 3.99x | **11.002** at 3.95x |
+| `int4` | `int4` | 33.20 at 7.99x | **31.51** at 7.90x | 13.520 at 7.97x | **11.039** at 7.71x |
+| `int4` | `jolt` | 35.06 at 8.08x | 32.93 at 7.99x | 17.840 at 7.97x | 11.185 at 7.77x |
+| `int4` | `flash` | 35.08 at 8.08x | 32.94 at 7.99x | 18.321 at 7.97x | 11.192 at 7.77x |
+| `int2` | `int2` | 65.65 at 15.96x | **34.12** at 15.58x | 708.878 at 15.88x | **11.976** at 14.80x |
+| `int2` | `jolt` | 51.10 at 16.26x | 39.48 at 15.90x | 7522.789 at 15.97x | 13.323 at 14.95x |
+
+JoLT's residual widths come in steps, so it can land up to 2% beyond the
+ratio it is given (`jolt` 15.90x against `int2` 15.58x): it then has slightly
+less memory than its rival, never more.
 
 Before 0.3.0 the allocator weighted each tensor's error by its energy
 `‖X‖²`. On TinyLlama at 8x that gave 1313 (energy) and 26100 (`√energy`)
 against 18.91 with equal weights. Llama keys have a much larger norm than
 the values, so energy weighting gave the values almost nothing.
-
 
 ## What this shows
 
@@ -191,20 +199,22 @@ the values, so energy weighting gave the values almost nothing.
    holds on all three TinyLlama layers.
 3. **JoLT fills the gaps.** No integer quantiser exists at 3x or 6x, and
    JoLT provides those points.
-4. **Lower reconstruction error does not mean lower perplexity.** At 8x and
-   equal memory, `int4` beats JoLT on perplexity on both models (27.7
-   against 31.6, and 13.1 against 19.0), even though JoLT's relative
-   Frobenius error is lower. On float32 GPT-2 K/V at 8x, JoLT gives the keys a
-   2-bit residual over token rank 12 to 14, and the values a 4-bit residual
-   over a smaller rank (for example `(12, 64, 2)` and `(6, 46, 4)` on
-   layer 0). Attention seems more sensitive to coarse key error than the
-   Frobenius objective assumes, whereas `int4` keeps 4 bits on every key. At 4x JoLT and `int8` tie. At 16x JoLT
-   beats `int2` on GPT-2 (47.3 against 61.2), but both destroy TinyLlama,
-   JoLT far more (34,000 against 713). **For quality at a
-   given ratio, prefer the plain quantiser when one exists at that ratio.**
-   JoLT is useful at ratios no quantiser offers. Making the allocator's
-   objective track attention quality is open work.
-5. **Compare at equal memory, not at round ratios.** Quantisers land just
+4. **Attention sinks decide perplexity.** With sinks compressed, every
+   low-bit code fails: TinyLlama `int2` reaches 709 and JoLT 7,523. Storing
+   the sink tokens exactly, which the paper does not do, brings `int2` to
+   11.98 and `int4` to 11.04 against 11.005 uncompressed, at 2 to 7% more
+   memory. The [sinks note](sinks.md) traces the mechanism.
+5. **Lower reconstruction error does not mean lower perplexity.** With exact
+   sinks JoLT ties `int8` at ~4x but loses to `int4` (32.93 against 31.51 on
+   GPT-2, 11.19 against 11.04 on TinyLlama) and to `int2` (39.48 against
+   34.12, 13.32 against 11.98), even though its relative Frobenius error is
+   lower. On GPT-2 the gap is in the keys: JoLT's keys with `int2` values
+   score 35.5, `int2` keys with JoLT values 30.2. Attention is more sensitive
+   to how keys are coded than a Frobenius objective sees; a query-aware
+   objective is open work. **For quality at a given ratio, prefer the plain
+   quantiser when one exists at that ratio.** JoLT is useful at ratios no
+   quantiser offers.
+6. **Compare at equal memory, not at round ratios.** Quantisers land just
    below a round ratio (`int8` 1.997x, `int4` 3.99x, `int2` 7.96x on
    fp16). JoLT at exactly 2x has 0.1% less memory than `int8` and loses on
    every layer (0.024 against 0.010 on layer 0): residual widths come only

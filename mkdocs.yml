@@ -80,6 +80,7 @@ nav:
       - research/index.md
       - Algorithm walkthrough: research/algorithm.md
       - Measured results: research/results.md
+      - Attention sinks: research/sinks.md
       - Extending JoLT: research/extending.md
   - Benchmarks:
       - benchmarks/overview.md

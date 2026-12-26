@@ -96,6 +96,15 @@ algorithm. Results produced by JoLT or Flash with 0.2 are not meaningful (see
 
 ### Added
 
+- Attention-sink storage, beyond the paper: every integer and low-rank
+  compressor stores exactly the few tokens whose value norm in some head is
+  below `sinks` (default 0.2) times the head median, at most 2% of a layer,
+  and compresses the rest (`kvfold.core.sinks`). Rate-flexible methods still
+  meet the requested ratio with the sink bytes counted. On TinyLlama 1.1B it
+  takes WikiText-2 perplexity from 709 to 11.98 for `int2` and from 13.52 to
+  11.04 for `int4` (11.005 uncompressed). `sinks=None` restores the paper's
+  behaviour; float formats and `pass` ignore it. Payloads gain `sink_index`
+  and `sink_rows`, and `FORMAT_VERSION` is 4.
 - Rate-distortion allocator: measured mode spectra, per-cell quantisation
   noise calibrated with the real codec (raw and pilot-residual,
   log-interpolated), equal-weight relative error (energy weighting starved

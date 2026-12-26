@@ -212,5 +212,8 @@ short:
 - At a round ratio just above a quantiser's own rate, the quantiser can be
   more accurate. Example: JoLT at 4.01x against `int4` at 3.99x on layer 11.
 - Lower reconstruction error does not mean lower perplexity: at equal memory
-  and about 4x relative to float16, `int4` beats JoLT on perplexity
-  (`perplexity.json`).
+  `int4` and `int2` beat JoLT on perplexity (`perplexity.json`).
+- Storing attention-sink tokens exactly (`sinks` 0.2, the default) is what
+  makes low-bit codes usable: TinyLlama `int2` goes from perplexity 709 to
+  12.0. `perplexity.json` records every row with `sinks` null (compressed)
+  and 0.2 (exact).
