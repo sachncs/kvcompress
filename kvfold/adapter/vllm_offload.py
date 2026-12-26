@@ -30,7 +30,7 @@ Caveats
 * End-to-end exercise needs a GPU + a real vLLM deploy. The
   compression data path is unit-tested without vLLM
   (``test_compress_block_*``); the vLLM surface is verified at import
-  time and via the ``is_vllm_offload_available`` probe.
+  time and via the ``OffloadSupport.available`` probe.
 * The offload handler runs in the worker process; thread-safety
   matters. :class:`EvictPool` is the default payload
   storage.
@@ -42,9 +42,9 @@ example):
 
     from vllm import LLM
     from kvfold.adapter.vllm_offload import Offload
-    from kvfold import build_compressor
+    from kvfold import Compressor
 
-    compressor = build_compressor("flash", ratio=3.0)
+    compressor = Compressor.create("flash", ratio=3.0)
     handler = Offload(compressor=compressor)
     llm = LLM(model="meta-llama/Llama-2-7b-hf")
     # vLLM's OffloadingWorker accepts handlers via register_handler.
@@ -56,125 +56,122 @@ from __future__ import annotations
 import logging
 import re
 import threading
+import time
 from importlib.metadata import PackageNotFoundError, version
-from typing import Any
+from typing import Any, ClassVar
 
 from kvfold.core.base import Compressor
 from kvfold.errors import VLLMAPIDriftError
 
-__all__ = [
-    "EvictPool",
-    "Offload",
-    "import_vllm_base",
-    "is_vllm_offload_available",
-    "vllm_offload_version",
-]
+__all__ = ["EvictPool", "Offload", "OffloadSupport"]
 
 log = logging.getLogger(__name__)
-_MIN_VLLM = (0, 19)
-_MAX_VLLM = (1, 0)
 
 
-def vllm_offload_version() -> str | None:
-    """Return the installed vLLM version, or ``None`` when unavailable."""
-    try:
-        return version("vllm")
-    except PackageNotFoundError:
-        return None
+class OffloadSupport:
+    """Probes and validates the installed vLLM KV-offload API."""
 
+    MIN_VLLM: ClassVar[tuple[int, int]] = (0, 19)
+    """Oldest supported vLLM ``(major, minor)``, inclusive."""
 
-def _version_pair(raw: str) -> tuple[int, int] | None:
-    match = re.match(r"^(\d+)\.(\d+)", raw)
-    if match is None:
-        return None
-    return int(match.group(1)), int(match.group(2))
+    MAX_VLLM: ClassVar[tuple[int, int]] = (1, 0)
+    """First unsupported vLLM ``(major, minor)``."""
 
+    REQUIRED_METHODS: ClassVar[tuple[str, ...]] = ("transfer_async", "get_finished", "wait")
+    """Methods the vLLM ``OffloadingHandler`` base must expose."""
 
-def _validate_offload_api(base_cls: type, installed_version: str | None) -> None:
-    """Reject an imported but unsupported vLLM offload surface early."""
-    required = ("transfer_async", "get_finished", "wait")
-    missing = [name for name in required if not hasattr(base_cls, name)]
-    if missing:
-        raise VLLMAPIDriftError(", ".join(missing))
-    if installed_version is None:
-        return
-    pair = _version_pair(installed_version)
-    if pair is not None and not (_MIN_VLLM <= pair < _MAX_VLLM):
-        raise VLLMAPIDriftError(f"vLLM {installed_version} is outside supported range >=0.19,<1.0")
+    @staticmethod
+    def installed_version() -> str | None:
+        """Return the installed vLLM version, or ``None`` when unavailable."""
+        try:
+            return version("vllm")
+        except PackageNotFoundError:
+            return None
 
+    @staticmethod
+    def version_pair(raw: str) -> tuple[int, int] | None:
+        """Parse ``"major.minor..."`` into a pair, or ``None`` if unparsable."""
+        match = re.match(r"^(\d+)\.(\d+)", raw)
+        if match is None:
+            return None
+        return int(match.group(1)), int(match.group(2))
 
-def is_vllm_offload_available() -> bool:
-    """Return True if the vLLM v1 KV-offload handler API is importable."""
-    try:
-        from vllm.v1.kv_offload.worker.worker import (  # noqa: F401
-            OffloadingHandler,
-        )
+    @classmethod
+    def validate(cls, base_cls: type, installed_version: str | None) -> None:
+        """Reject an imported but unsupported vLLM offload surface early.
 
-        return True
-    except ImportError:
-        return False
+        Raises:
+            VLLMAPIDriftError: if required methods are missing or the version
+                is outside the supported range.
+        """
+        missing = [name for name in cls.REQUIRED_METHODS if not hasattr(base_cls, name)]
+        if missing:
+            raise VLLMAPIDriftError(f"OffloadingHandler is missing {', '.join(missing)}")
+        if installed_version is None:
+            return
+        pair = cls.version_pair(installed_version)
+        if pair is not None and not (cls.MIN_VLLM <= pair < cls.MAX_VLLM):
+            raise VLLMAPIDriftError(
+                f"vLLM {installed_version} is outside supported range >=0.19,<1.0"
+            )
 
+    @classmethod
+    def available(cls) -> bool:
+        """Return ``True`` if the vLLM v1 KV-offload handler API is importable."""
+        return cls.base_class() is not None
 
-def import_vllm_base() -> type | None:
-    """Late-import the vLLM v1 KV-offload ``OffloadingHandler`` ABC.
-
-    Returns ``None`` if vLLM is not installed. We don't raise here so
-    import-time probes (e.g. ``is_vllm_offload_available``) don't
-    require vLLM.
-    """
-    try:
-        from vllm.v1.kv_offload.worker.worker import OffloadingHandler
-
+    @staticmethod
+    def base_class() -> type | None:
+        """Import the vLLM v1 ``OffloadingHandler`` ABC, or ``None`` without vLLM."""
+        try:
+            from vllm.v1.kv_offload.worker.worker import OffloadingHandler
+        except ImportError:
+            log.debug("vLLM offload API is not importable")
+            return None
         return OffloadingHandler
-    except ImportError:
-        return None
 
 
-# Thread-safe pool wrapper. Default ``dict`` races on
-# concurrent vLLM worker threads; this wraps it in an RLock and uses
-# a layered lookup so the K and V payloads of one layer can be stored
-# or retrieved atomically.
 class EvictPool:
     """Thread-safe eviction pool for compressed KV payloads.
 
     Keyed by ``(layer, kind)`` where ``kind in {"key", "value"}``.
-    Internally backed by a regular dict guarded by an ``RLock``.
-        Storage is intentionally semi-private; callers use the methods below.
+    Backed by a dict guarded by an ``RLock`` so concurrent vLLM worker
+    threads can store and fetch the K and V payloads of a layer safely.
     """
 
     def __init__(self) -> None:
-        self._lock = threading.RLock()
-        self._store: dict[tuple[int, str], Any] = {}
+        self.lock = threading.RLock()
+        self.payloads: dict[tuple[int, str], Any] = {}
 
     def put(self, layer: int, kind: str, payload: Any) -> None:
         """Store one payload for a layer and payload kind."""
-        with self._lock:
-            self._store[(layer, kind)] = payload
+        with self.lock:
+            self.payloads[(layer, kind)] = payload
 
     def get(self, layer: int, kind: str) -> Any | None:
         """Return one stored payload, or ``None`` when absent."""
-        with self._lock:
-            return self._store.get((layer, kind))
+        with self.lock:
+            return self.payloads.get((layer, kind))
 
     def get_layer(self, layer: int) -> dict[str, Any]:
         """Return a snapshot of all payloads for one layer."""
-        with self._lock:
+        with self.lock:
             return {
-                kind: self._store[(layer, kind)]
+                kind: self.payloads[(layer, kind)]
                 for kind in ("key", "value")
-                if (layer, kind) in self._store
+                if (layer, kind) in self.payloads
             }
 
     def drop_layer(self, layer: int) -> None:
         """Remove both payload kinds for ``layer``."""
-        with self._lock:
-            self._store.pop((layer, "key"), None)
-            self._store.pop((layer, "value"), None)
+        with self.lock:
+            self.payloads.pop((layer, "key"), None)
+            self.payloads.pop((layer, "value"), None)
 
     def clear(self) -> None:
         """Remove every stored payload."""
-        with self._lock:
-            self._store.clear()
+        with self.lock:
+            self.payloads.clear()
 
 
 class Offload:
@@ -214,27 +211,33 @@ class Offload:
         self,
         compressor: Compressor,
         eviction_pool: EvictPool | None = None,
-        **kwargs: Any,
     ) -> None:
-        base_cls = import_vllm_base()
+        """Initialise the handler.
+
+        Args:
+            compressor: compressor applied to every block.
+            eviction_pool: payload storage; defaults to a new :class:`EvictPool`.
+
+        Raises:
+            VLLMAPIDriftError: if vLLM is installed but its offload API is
+                unsupported.
+        """
+        base_cls = OffloadSupport.base_class()
         # Data-path methods are vLLM-version-agnostic and must
         # work without vllm installed. Only fail loudly when the runtime
         # import succeeded but the class is the wrong shape (API drift).
         if base_cls is not None:
             if not isinstance(base_cls, type):
                 raise VLLMAPIDriftError("OffloadingHandler is not a class")
-            _validate_offload_api(base_cls, vllm_offload_version())
+            OffloadSupport.validate(base_cls, OffloadSupport.installed_version())
 
-        # Bind the vLLM ABC into our MRO at runtime so we
-        # get isinstance checks against the real base class without
-        # duplicating its __init__ (which varies per vLLM version).
-        # __getattr__ below forwards any methods we don't override.
+        # __getattr__ below forwards any method we don't override to the
+        # vLLM base class, insulating us from per-version __init__ drift.
         self.compressor = compressor
         self.eviction_pool: EvictPool = eviction_pool if eviction_pool is not None else EvictPool()
-        self._lock = threading.Lock()
-        self.next_job_id = 0
+        self.lock = threading.Lock()
         self.finished_jobs: list[Any] = []
-        self.base_class: type = base_cls
+        self.base_class: type | None = base_cls
 
     # ------------------------------------------------------------------
     # OffloadingHandler surface — version-driven.
@@ -250,40 +253,34 @@ class Offload:
         src_spec, dst_spec = transfer_spec
         try:
             self.run_transfer(src_spec, dst_spec)
-        except (ValueError, RuntimeError, OSError) as e:
-            log.warning(
-                "Offload.transfer_async: transfer %d failed: %r",
-                job_id,
-                e,
-            )
-            with self._lock:
+        except (ValueError, RuntimeError, OSError):
+            log.exception("Offload.transfer_async: transfer %d failed", job_id)
+            with self.lock:
                 self.finished_jobs.append(self.make_result(job_id, success=False))
             return False
 
-        with self._lock:
+        with self.lock:
             self.finished_jobs.append(self.make_result(job_id, success=True))
         return True
 
     def get_finished(self) -> list[Any]:
         """Return and clear the list of jobs finished since last call."""
-        with self._lock:
+        with self.lock:
             out = self.finished_jobs
             self.finished_jobs = []
             return out
 
     def wait(self, job_ids: set[int]) -> None:
-        """Block until the given job IDs are present in ``_finished_jobs``.
+        """Block until the given job IDs are present in ``finished_jobs``.
 
         JoLT compression is synchronous (CPU-bound, sub-millisecond per
         block), so by the time ``transfer_async`` returns, the job is
-        already enqueued in ``_finished_jobs``. This implementation
+        already enqueued in ``finished_jobs``. This implementation
         polls; in a real deployment the GPU side would use CUDA events.
         """
-        import time
-
         deadline = time.monotonic() + 60.0
         while True:
-            with self._lock:
+            with self.lock:
                 # ``finished_jobs`` holds (job_id, success) tuples.
                 done = {entry[0] for entry in self.finished_jobs}
             if job_ids.issubset(done):
@@ -309,34 +306,23 @@ class Offload:
         """
         from kvfold.store.manager import Pool
 
-        mgr = Pool(compressor=self.compressor)
         if isinstance(block, tuple) and len(block) == 2:
-            K_block, V_block = block
-            self.store_block(mgr, K_block, V_block)
-            stored: dict[tuple[int, str], Any] = {}
-            for layer_idx in mgr.cache.layers():
-                stored[(layer_idx, "key")] = mgr.cache.payload(layer_idx, "key")
-                stored[(layer_idx, "value")] = mgr.cache.payload(layer_idx, "value")
-            return stored
-        if hasattr(block, "dim") and block.dim() == 4:
-            num_layers = block.shape[0]
-            K_block = block[:, 0]
-            V_block = block[:, 1]
-            self.store_block(mgr, K_block, V_block)
-            stored = {}
-            for layer_idx in range(num_layers):
-                k_payload = mgr.cache.payload(layer_idx, "key")
-                v_payload = mgr.cache.payload(layer_idx, "value")
-                self.eviction_pool.put(layer_idx, "key", k_payload)
-                self.eviction_pool.put(layer_idx, "value", v_payload)
-                stored[(layer_idx, "key")] = k_payload
-                stored[(layer_idx, "value")] = v_payload
-            return stored
-        raise ValueError(
-            f"Offload.compress_block: unsupported block type "
-            f"{type(block).__name__} with shape "
-            f"{getattr(block, 'shape', None)}"
-        )
+            key_block, value_block = block
+        elif hasattr(block, "dim") and block.dim() == 4:
+            key_block, value_block = block[:, 0], block[:, 1]
+        else:
+            raise ValueError(
+                f"Offload.compress_block: unsupported block type "
+                f"{type(block).__name__} with shape "
+                f"{getattr(block, 'shape', None)}"
+            )
+        mgr = Pool(compressor=self.compressor)
+        self.store_block(mgr, key_block, value_block)
+        return {
+            (layer_idx, kind): mgr.payload(layer_idx, kind)
+            for layer_idx in mgr.layers()
+            for kind in ("key", "value")
+        }
 
     def decompress_block(self, handle: int | list[Any]) -> Any:
         """Reconstruct a vLLM block from compressed payloads."""
@@ -410,8 +396,8 @@ class Offload:
             K_layer = K_block[layer_idx].unsqueeze(0)
             V_layer = V_block[layer_idx].unsqueeze(0)
             mgr.store(layer_idx, K_layer, V_layer)
-            self.eviction_pool.put(layer_idx, "key", mgr.cache.payload(layer_idx, "key"))
-            self.eviction_pool.put(layer_idx, "value", mgr.cache.payload(layer_idx, "value"))
+            self.eviction_pool.put(layer_idx, "key", mgr.payload(layer_idx, "key"))
+            self.eviction_pool.put(layer_idx, "value", mgr.payload(layer_idx, "value"))
 
     def decompress_from_dict(
         self,

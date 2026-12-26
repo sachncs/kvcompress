@@ -5,13 +5,13 @@ from __future__ import annotations
 import pytest
 import torch
 
-from kvfold import enable_compression
+from kvfold import Compression
 
 
-class _CacheHookModel:
+class CacheHookModel:
     """Minimal model exposing the supported Transformers cache hook."""
 
-    def _prepare_cache_for_generation(self, *_args: object, **_kwargs: object) -> type:
+    def _prepare_cache_for_generation(self, *args: object, **kwargs: object) -> type:
         from transformers.generation import utils
 
         return utils.DynamicCache
@@ -25,10 +25,10 @@ def test_framework_cache_has_no_uncompressed_kv_residency(device_type: str) -> N
         pytest.skip("Apple MPS is not available")
 
     device = torch.device(device_type)
-    model = _CacheHookModel()
-    handle = enable_compression(
+    model = CacheHookModel()
+    session = Compression.enable(
         model,
-        method="int4",
+        "int4",
         target_memory=0.25,
         device=device,
     )
@@ -42,8 +42,8 @@ def test_framework_cache_has_no_uncompressed_kv_residency(device_type: str) -> N
 
         assert compressed_cache.layers[0].keys is None
         assert compressed_cache.layers[0].values is None
-        assert handle.adapter.manager is not None
-        assert handle.adapter.manager.memory_resident() < (
+        assert session.adapter.manager is not None
+        assert session.adapter.manager.memory_resident() < (
             key.untyped_storage().nbytes() + value.untyped_storage().nbytes()
         )
         restored_key, restored_value = compressed_cache[0]
@@ -52,4 +52,4 @@ def test_framework_cache_has_no_uncompressed_kv_residency(device_type: str) -> N
         assert restored_key.device.type == device_type
         assert compressed_cache.get_seq_length(0) == key.shape[-2]
     finally:
-        handle.disable()
+        session.disable()

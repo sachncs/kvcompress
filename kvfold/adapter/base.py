@@ -1,63 +1,59 @@
-"""Adapter base class.
+"""Lifecycle contract shared by framework adapters.
 
-:class:`Adapter` is the abstract base for every framework integration
-(Hugging Face, vLLM, vLLM offload). Adapters manage the lifecycle of a
-framework patch:
-
-* :meth:`attach` — install the patch (idempotent; raises on double-call).
-* :meth:`detach` — uninstall the patch (idempotent).
-* :meth:`state` — return a snapshot of the adapter's lifecycle state.
-* :meth:`__enter__` / :meth:`__exit__` — context manager interface.
-
-Each concrete subclass implements :meth:`attach` and :meth:`detach`. The
-adapter holds a strong reference to itself on attach so it is not GC'd
-before :meth:`detach` is called.
+An adapter installs a framework patch with :meth:`Adapter.enable`, removes it
+with :meth:`Adapter.disable` and reports its lifecycle through
+:meth:`Adapter.state`. Adapters are context managers: entering enables the
+patch and leaving disables it.
 """
 
 from __future__ import annotations
 
-from abc import ABC, abstractmethod
-from contextlib import AbstractContextManager
+import abc
 from dataclasses import dataclass
-from typing import Any, Generic, TypeVar
+from types import TracebackType
+from typing import Self
 
-StateT = TypeVar("StateT")
+__all__ = ["Adapter", "AdapterState"]
 
 
 @dataclass(frozen=True)
 class AdapterState:
-    """Immutable lifecycle snapshot shared by framework adapters."""
+    """Immutable lifecycle snapshot of an adapter.
+
+    Attributes:
+        name: framework the adapter integrates with.
+        enabled: whether the adapter's patch is currently installed.
+    """
 
     name: str
-    attached: bool
+    enabled: bool
 
 
-class Adapter(AbstractContextManager, ABC, Generic[StateT]):
+class Adapter(abc.ABC):
     """Abstract base for framework adapters."""
 
-    name: str = "adapter"
+    @abc.abstractmethod
+    def enable(self) -> None:
+        """Install the adapter's patch."""
 
-    def __init__(self, **kwargs: Any) -> None:
-        self.attached: bool = False
+    @abc.abstractmethod
+    def disable(self) -> None:
+        """Remove the adapter's patch and restore original behaviour."""
 
-    @abstractmethod
-    def attach(self) -> StateT:
-        """Install the adapter's patch. Returns the new state snapshot."""
+    @abc.abstractmethod
+    def state(self) -> AdapterState:
+        """Return an immutable snapshot of the adapter's lifecycle."""
 
-    @abstractmethod
-    def detach(self) -> None:
-        """Uninstall the adapter's patch and restore original behaviour."""
-
-    def state(self) -> StateT:
-        """Return the adapter's current state. Subclasses override."""
-        raise NotImplementedError
-
-    def __enter__(self) -> Adapter:
-        self.attach()
+    def __enter__(self) -> Self:
+        """Enable the adapter and return it."""
+        self.enable()
         return self
 
-    def __exit__(self, _exc_type: object, _exc: object, _tb: object) -> None:
-        self.detach()
-
-
-__all__ = ["Adapter", "AdapterState"]
+    def __exit__(
+        self,
+        exc_type: type[BaseException] | None,
+        exc: BaseException | None,
+        traceback: TracebackType | None,
+    ) -> None:
+        """Disable the adapter."""
+        self.disable()

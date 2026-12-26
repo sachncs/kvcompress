@@ -1,38 +1,33 @@
-"""Serving-framework adapters and the Hugging Face entry point."""
+"""Serving-framework adapters.
+
+Integrations that import Transformers or vLLM machinery are resolved lazily
+through module ``__getattr__`` so importing this package stays cheap.
+"""
 
 from __future__ import annotations
 
+import importlib
 from typing import Any
 
 from kvfold.adapter.base import Adapter, AdapterState
 
+LAZY_EXPORTS: dict[str, str] = {
+    "HF": "kvfold.adapter.huggingface",
+    "VllmBridge": "kvfold.adapter.vllm",
+    "EvictPool": "kvfold.adapter.vllm_offload",
+    "Offload": "kvfold.adapter.vllm_offload",
+    "OffloadSupport": "kvfold.adapter.vllm_offload",
+}
+
 
 def __getattr__(name: str) -> Any:
-    if name == "HF":
-        from kvfold.adapter.huggingface import HF
-
-        return HF
-    if name in ("export_kv", "import_kv", "is_vllm_available", "resolve_cache"):
-        from kvfold.adapter import vllm
-
-        return getattr(vllm, name)
-    if name in ("Offload", "EvictPool", "is_vllm_offload_available", "vllm_offload_version"):
-        from kvfold.adapter import vllm_offload
-
-        return getattr(vllm_offload, name)
-    raise AttributeError(f"module 'kvfold.adapter' has no attribute {name!r}")
+    """Import an integration on first attribute access."""
+    module = LAZY_EXPORTS.get(name)
+    if module is None:
+        raise AttributeError(f"module 'kvfold.adapter' has no attribute {name!r}")
+    value = getattr(importlib.import_module(module), name)
+    globals()[name] = value
+    return value
 
 
-__all__ = [
-    "HF",
-    "Adapter",
-    "AdapterState",
-    "EvictPool",
-    "Offload",
-    "export_kv",
-    "import_kv",
-    "is_vllm_available",
-    "is_vllm_offload_available",
-    "resolve_cache",
-    "vllm_offload_version",
-]
+__all__ = ["Adapter", "AdapterState", *LAZY_EXPORTS]  # noqa: PLE0604

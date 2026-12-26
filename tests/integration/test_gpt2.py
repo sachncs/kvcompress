@@ -1,4 +1,4 @@
-"""Integration test: enable_compression on GPT-2."""
+"""Integration tests: Compression.enable on GPT-2."""
 
 from __future__ import annotations
 
@@ -9,7 +9,7 @@ import torch
 @pytest.mark.integration
 def test_gpt2_identity_matches_baseline(gpt2_model_with_pad) -> None:
     """With pass-through compressor, output should match uncompressed exactly."""
-    from kvfold import enable_compression
+    from kvfold import Compression
 
     tok, model = gpt2_model_with_pad
     ids = tok.encode("The quick brown fox", return_tensors="pt")
@@ -19,7 +19,7 @@ def test_gpt2_identity_matches_baseline(gpt2_model_with_pad) -> None:
             ids, max_new_tokens=10, do_sample=False, pad_token_id=tok.eos_token_id
         )
 
-    handle = enable_compression(model, method="pass", target_memory=1.0)
+    session = Compression.enable(model, "pass", target_memory=1.0)
     try:
         with torch.no_grad():
             out = model.generate(
@@ -27,18 +27,18 @@ def test_gpt2_identity_matches_baseline(gpt2_model_with_pad) -> None:
             )
         assert torch.equal(baseline, out), "pass should produce identical output"
     finally:
-        handle.disable()
+        session.disable()
 
 
 @pytest.mark.integration
 def test_gpt2_flash_runs(gpt2_model_with_pad) -> None:
     """Flash compression on GPT-2 should run without error."""
-    from kvfold import enable_compression
+    from kvfold import Compression
 
     tok, model = gpt2_model_with_pad
     ids = tok.encode("The quick brown fox", return_tensors="pt")
 
-    handle = enable_compression(model, method="flash", ratio=3.0)
+    session = Compression.enable(model, "flash", ratio=3.0)
     try:
         with torch.no_grad():
             out = model.generate(
@@ -48,18 +48,18 @@ def test_gpt2_flash_runs(gpt2_model_with_pad) -> None:
                 pad_token_id=tok.eos_token_id,
             )
         assert out.shape[1] == ids.shape[1] + 15
-        s = handle.stats_dict()
+        s = session.stats.snapshot()
         assert s["compress_calls"] > 0
         assert s["bytes_original"] > 0
         assert s["bytes_compressed"] > 0
     finally:
-        handle.disable()
+        session.disable()
 
 
 @pytest.mark.integration
 def test_gpt2_disable_restores_behavior(gpt2_model_with_pad) -> None:
     """After disable, the model returns to the original generation path."""
-    from kvfold import enable_compression
+    from kvfold import Compression
 
     tok, model = gpt2_model_with_pad
     ids = tok.encode("Hello world", return_tensors="pt")
@@ -69,12 +69,12 @@ def test_gpt2_disable_restores_behavior(gpt2_model_with_pad) -> None:
             ids, max_new_tokens=5, do_sample=False, pad_token_id=tok.eos_token_id
         )
 
-    handle = enable_compression(model, method="flash", ratio=2.0)
+    session = Compression.enable(model, "flash", ratio=2.0)
     with torch.no_grad():
         out_compressed = model.generate(
             ids, max_new_tokens=5, do_sample=False, pad_token_id=tok.eos_token_id
         )
-    handle.disable()
+    session.disable()
 
     with torch.no_grad():
         out_baseline = model.generate(
@@ -88,13 +88,13 @@ def test_gpt2_disable_restores_behavior(gpt2_model_with_pad) -> None:
 @pytest.mark.integration
 def test_gpt2_method_switch(gpt2_model_with_pad) -> None:
     """Switching between methods should be supported."""
-    from kvfold import enable_compression
+    from kvfold import Compression
 
     tok, model = gpt2_model_with_pad
     ids = tok.encode("Hello", return_tensors="pt")
 
     for method in ("pass", "flash"):
-        handle = enable_compression(model, method=method, ratio=3.0)
+        session = Compression.enable(model, method, ratio=3.0)
         try:
             with torch.no_grad():
                 out = model.generate(
@@ -105,4 +105,4 @@ def test_gpt2_method_switch(gpt2_model_with_pad) -> None:
                 )
             assert out.shape[1] == ids.shape[1] + 3
         finally:
-            handle.disable()
+            session.disable()

@@ -2,7 +2,7 @@
 
 The data-path methods (:meth:`compress_block`, :meth:`decompress_block`)
 are version-agnostic and tested here without vLLM by injecting a stub
-base class. The vLLM surface (``is_vllm_offload_available`` and the
+base class. The vLLM surface (:class:`OffloadSupport` probes and the
 runtime import path) is also exercised end-to-end.
 """
 
@@ -14,17 +14,12 @@ import pytest
 import torch
 
 from kvfold import Jolt, Pass
-from kvfold.adapter.vllm_offload import (
-    EvictPool,
-    Offload,
-    is_vllm_offload_available,
-    vllm_offload_version,
-)
+from kvfold.adapter.vllm_offload import EvictPool, Offload, OffloadSupport
 from kvfold.errors import VLLMAPIDriftError
 
 
-def test_is_vllm_offload_available_returns_bool() -> None:
-    assert isinstance(is_vllm_offload_available(), bool)
+def test_offload_support_available_returns_bool() -> None:
+    assert isinstance(OffloadSupport.available(), bool)
 
 
 def test_module_imports_without_vllm() -> None:
@@ -34,28 +29,27 @@ def test_module_imports_without_vllm() -> None:
 
 def test_vllm_version_probe_is_optional() -> None:
     """The optional adapter must remain importable without vLLM."""
-    assert vllm_offload_version() is None or isinstance(vllm_offload_version(), str)
+    installed = OffloadSupport.installed_version()
+    assert installed is None or isinstance(installed, str)
 
 
 def test_unsupported_vllm_surface_fails_before_handler_use(monkeypatch: pytest.MonkeyPatch) -> None:
     """An imported but incompatible API must produce a typed error."""
-    from kvfold.adapter import vllm_offload as mod
 
-    class _DriftedBase:
+    class DriftedBase:
         def transfer_async(self) -> None:
             pass
 
-    monkeypatch.setattr(mod, "import_vllm_base", lambda: _DriftedBase)
-    monkeypatch.setattr(mod, "vllm_offload_version", lambda: "0.19.1")
+    monkeypatch.setattr(OffloadSupport, "base_class", staticmethod(lambda: DriftedBase))
+    monkeypatch.setattr(OffloadSupport, "installed_version", staticmethod(lambda: "0.19.1"))
     with pytest.raises(VLLMAPIDriftError, match="get_finished"):
         Offload(compressor=Pass())
 
 
 def test_unsupported_vllm_version_fails_early(monkeypatch: pytest.MonkeyPatch) -> None:
     """A known unsupported major version must not be used accidentally."""
-    from kvfold.adapter import vllm_offload as mod
 
-    class _ExpectedBase:
+    class ExpectedBase:
         def transfer_async(self) -> None:
             pass
 
@@ -65,8 +59,8 @@ def test_unsupported_vllm_version_fails_early(monkeypatch: pytest.MonkeyPatch) -
         def wait(self) -> None:
             pass
 
-    monkeypatch.setattr(mod, "import_vllm_base", lambda: _ExpectedBase)
-    monkeypatch.setattr(mod, "vllm_offload_version", lambda: "1.2.0")
+    monkeypatch.setattr(OffloadSupport, "base_class", staticmethod(lambda: ExpectedBase))
+    monkeypatch.setattr(OffloadSupport, "installed_version", staticmethod(lambda: "1.2.0"))
     with pytest.raises(VLLMAPIDriftError, match="outside supported range"):
         Offload(compressor=Pass())
 
@@ -74,7 +68,7 @@ def test_unsupported_vllm_version_fails_early(monkeypatch: pytest.MonkeyPatch) -
 def test_handler_attributes() -> None:
     """The handler exposes the expected public attributes."""
     comp = Jolt(ratio=3.0)
-    handler = Offload(compressor=comp, block_shape=(4, 2, 16, 8))
+    handler = Offload(compressor=comp)
     assert handler.name == "jolt-offload"
     assert hasattr(handler, "compress_block")
     assert hasattr(handler, "decompress_block")
@@ -105,7 +99,7 @@ def test_handler_instantiation_without_vllm() -> None:
 
     real_import = builtins.__import__
 
-    def fake_import(name, *args, **kwargs):
+    def fake_import(name: str, *args: object, **kwargs: object) -> object:
         if name.startswith("vllm") or "vllm" in name:
             raise ImportError(f"simulated missing module: {name}")
         return real_import(name, *args, **kwargs)
@@ -151,11 +145,11 @@ def test_thread_safe_pool_round_trip() -> None:
 
 def test_compress_decompress_round_trip_separates_kv() -> None:
     """Regression: compress_block must not store K as both K and V."""
-    comp = Pass(dtype=torch.float32)
+    comp = Pass()
     handler = Offload(compressor=comp)
     # vLLM's standard layout: (num_layers, num_kv, T, dh).
     torch.manual_seed(0)
-    num_layers, _num_kv, T, dh = 2, 2, 4, 8
+    num_layers, T, dh = 2, 4, 8
     K_orig = torch.randn(num_layers, T, dh)
     V_orig = torch.randn(num_layers, T, dh)
     block = torch.stack([K_orig, V_orig], dim=1)  # (num_layers, 2, T, dh)
@@ -180,7 +174,7 @@ def test_compress_decompress_round_trip_separates_kv() -> None:
 
 def test_compress_block_handles_tuple_input() -> None:
     """Accepts ``(K_block, V_block)`` tuple as well as the 4-D tensor."""
-    comp = Pass(dtype=torch.float32)
+    comp = Pass()
     handler = Offload(compressor=comp)
     torch.manual_seed(0)
     K_orig = torch.randn(2, 4, 8)
@@ -204,7 +198,7 @@ def test_compress_block_rejects_unknown_layout() -> None:
 
 def test_decompress_block_returns_list_of_tuples_for_list_input() -> None:
     """vLLM may pass a list of layer indices; we return one (K, V) per layer."""
-    comp = Pass(dtype=torch.float32)
+    comp = Pass()
     handler = Offload(compressor=comp)
     torch.manual_seed(0)
     K_orig = torch.randn(3, 4, 8)
@@ -223,15 +217,15 @@ def test_decompress_block_returns_list_of_tuples_for_list_input() -> None:
 
 def test_transfer_async_records_job_completion() -> None:
     """A successful transfer_async enqueues a finished job; get_finished drains."""
-    comp = Pass(dtype=torch.float32)
+    comp = Pass()
     handler = Offload(compressor=comp)
 
-    class _FakeSpec:
+    class FakeSpec:
         def __init__(self, blocks: list[int]) -> None:
             self.blocks = blocks
 
-    src = _FakeSpec([0, 1])
-    dst = _FakeSpec([0, 1])
+    src = FakeSpec([0, 1])
+    dst = FakeSpec([0, 1])
     ok = handler.transfer_async(7, (src, dst))
     assert ok is True
     finished = handler.get_finished()
@@ -243,33 +237,24 @@ def test_transfer_async_records_job_completion() -> None:
     assert handler.get_finished() == []
 
 
-def test_transfer_async_records_failure_on_exception() -> None:
+def test_transfer_async_records_failure_on_exception(monkeypatch: pytest.MonkeyPatch) -> None:
     """A transfer_async that raises still enqueues a (job_id, success=False)."""
-    from kvfold.adapter import vllm_offload as mod
-
-    comp = Pass(dtype=torch.float32)
+    comp = Pass()
     handler = Offload(compressor=comp)
 
-    # Force run_transfer to raise.
-    def boom(self, src, dst):
+    def boom(src: object, dst: object) -> None:
         raise RuntimeError("simulated failure")
 
-    original = mod.Offload.run_transfer
-    mod.Offload.run_transfer = boom
-    try:
-        ok = handler.transfer_async(99, (None, None))
-        assert ok is False
-        finished = handler.get_finished()
-        assert len(finished) == 1
-        assert finished[0] == (99, False)
-    finally:
-        mod.Offload.run_transfer = original
+    monkeypatch.setattr(handler, "run_transfer", boom)
+    ok = handler.transfer_async(99, (None, None))
+    assert ok is False
+    assert handler.get_finished() == [(99, False)]
 
 
 def test_wait_returns_when_jobs_finish() -> None:
     """``wait`` polls and returns once all requested job IDs are in
     the finished list."""
-    comp = Pass(dtype=torch.float32)
+    comp = Pass()
     handler = Offload(compressor=comp)
 
     handler.finished_jobs.append((1, True))
@@ -277,28 +262,12 @@ def test_wait_returns_when_jobs_finish() -> None:
     handler.wait({1, 2})  # returns immediately
 
 
-def test_wait_times_out_on_missing_jobs() -> None:
+def test_wait_times_out_on_missing_jobs(monkeypatch: pytest.MonkeyPatch) -> None:
     """``wait`` returns on timeout instead of looping forever."""
-    comp = Pass(dtype=torch.float32)
-    handler = Offload(compressor=comp)
-    # The default 60s deadline is too long for tests; monkey-patch.
-    import time as _time
+    import time
 
-    real_sleep = _time.sleep
-    _time.sleep = lambda s: None
-    real_mono = _time.monotonic
-
-    counter = {"n": 0}
-
-    def fast_mono() -> float:
-        counter["n"] += 1
-        # Return increasing time so the deadline triggers quickly.
-        return counter["n"] * 1000
-
-    _time.monotonic = fast_mono
-    try:
-        # Empty finished_jobs — wait must return on timeout, not hang.
-        handler.wait({999})
-    finally:
-        _time.sleep = real_sleep
-        _time.monotonic = real_mono
+    handler = Offload(compressor=Pass())
+    ticks = iter(range(0, 10**6, 1000))
+    monkeypatch.setattr(time, "sleep", lambda seconds: None)
+    monkeypatch.setattr(time, "monotonic", lambda: float(next(ticks)))
+    handler.wait({999})

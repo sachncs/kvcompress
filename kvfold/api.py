@@ -1,88 +1,89 @@
 """kvfold public API.
 
-The high-level entrypoint is :func:`enable_compression`, which monkey-patches a
-Hugging Face model so its KV cache is compressed transparently during
-generation.
+:meth:`Compression.enable` patches a Hugging Face model so its KV cache is
+compressed transparently during generation::
 
-This module exposes:
+    with Compression.enable(model, "flash", target_memory=0.25) as session:
+        model.generate(...)
+        print(session.stats.snapshot())
 
-* :class:`CompressionHandle` — handle returned by ``enable_compression`` used
-  to disable compression, query stats, or swap methods at runtime.
-* :func:`enable_compression` — entry point.
-* :func:`disable_compression` — revert the patch.
-* :func:`build_compressor` — direct access to the compressor factory.
-* :func:`supported_methods` — tuple of every supported method name.
-* :func:`method_descriptors` — immutable registry bindings for tooling.
-* :func:`parse_target_memory` — helper that converts a fraction such as
-  ``0.25`` to a ratio of ``4.0``.
-
-The Hugging Face integration lives here rather than in ``adapters/`` because
-this is the *only* function end-users need to know about.
-
-Design notes:
-
-* ``enable_compression`` is *not* idempotent: calling it twice on the same
-  model raises a warning and returns the same handle. Use
-  ``CompressionHandle.disable()`` first.
-* ``enable_compression`` returns a :class:`CompressionHandle` rather than
-  ``None`` because callers need to (a) disable compression later, (b)
-  read cumulative stats. Returning ``None`` would force callers to use
-  module-level state.
-* The ``method`` string is the *only* required selection. All other knobs
-  have sensible defaults that put the model in the paper's free zone.
+Compressors themselves are built with :meth:`kvfold.core.Compressor.create`.
 """
 
 from __future__ import annotations
 
 import logging
+import numbers
 import threading
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING, Any, Literal
+from types import TracebackType
+from typing import Any
 
-import kvfold.core.builtins  # noqa: F401 — populates the compressor registry
+import torch
 
-if TYPE_CHECKING:
-    from transformers import PreTrainedModel
+from kvfold.adapter.huggingface import HF
+from kvfold.core import Compressor
 
-    from kvfold.adapter.huggingface import HF
+__all__ = ["Compression", "CompressionStats", "TargetMemory"]
 
 log = logging.getLogger(__name__)
 
 
-MethodName = Literal[
-    "jolt",
-    "flash",
-    "low",
-    "int8",
-    "int4",
-    "int2",
-    "fp8",
-    "fp16",
-    "bf16",
-    "pass",
-]
+@dataclass(frozen=True)
+class TargetMemory:
+    """Target cache size as a fraction of the uncompressed cache.
+
+    Attributes:
+        fraction: retained fraction in ``(0, 1]``; ``0.25`` means 4x compression.
+    """
+
+    fraction: float
+
+    def __post_init__(self) -> None:
+        """Validate the fraction.
+
+        Raises:
+            TypeError: if ``fraction`` is not a real number (booleans rejected).
+            ValueError: if ``fraction`` is outside ``(0, 1]``.
+        """
+        if isinstance(self.fraction, bool) or not isinstance(self.fraction, numbers.Real):
+            raise TypeError(f"target_memory must be a numeric fraction, got {self.fraction!r}")
+        if not 0 < self.fraction <= 1:
+            raise ValueError(f"target_memory fraction must be in (0, 1], got {self.fraction}")
+
+    @property
+    def ratio(self) -> float:
+        """Compression ratio implied by the fraction (``1 / fraction``)."""
+        return 1.0 / float(self.fraction)
 
 
 @dataclass
 class CompressionStats:
-    """Aggregate statistics gathered across one compression session."""
+    """Thread-safe statistics gathered across one compression session.
+
+    Attributes:
+        compress_calls: number of cache compressions.
+        decompress_calls: number of cache reconstructions.
+        bytes_original: uncompressed bytes currently represented by the cache.
+        bytes_compressed: compressed bytes currently stored.
+        bytes_resident: bytes actually resident on the device.
+        lock: guards every counter.
+    """
 
     compress_calls: int = 0
     decompress_calls: int = 0
     bytes_original: int = 0
     bytes_compressed: int = 0
     bytes_resident: int = 0
-    _lock: Any = field(default_factory=threading.RLock, init=False, repr=False, compare=False)
+    lock: threading.RLock = field(
+        default_factory=threading.RLock, init=False, repr=False, compare=False
+    )
 
     def record_compress(
-        self,
-        *,
-        bytes_original: int,
-        bytes_compressed: int,
-        bytes_resident: int,
+        self, *, bytes_original: int, bytes_compressed: int, bytes_resident: int
     ) -> None:
-        """Atomically record one compression and its current cache totals."""
-        with self._lock:
+        """Atomically record one compression and the current cache totals."""
+        with self.lock:
             self.compress_calls += 1
             self.bytes_original = bytes_original
             self.bytes_compressed = bytes_compressed
@@ -90,12 +91,12 @@ class CompressionStats:
 
     def record_decompress(self) -> None:
         """Atomically record one reconstruction."""
-        with self._lock:
+        with self.lock:
             self.decompress_calls += 1
 
     def snapshot(self) -> dict[str, int | float]:
-        """Return an atomic immutable-value snapshot for metrics consumers."""
-        with self._lock:
+        """Return an atomic snapshot of every counter and derived metric."""
+        with self.lock:
             return {
                 "compress_calls": self.compress_calls,
                 "decompress_calls": self.decompress_calls,
@@ -108,190 +109,126 @@ class CompressionStats:
 
     @property
     def compression_ratio(self) -> float:
-        """Achieved compression ratio across the session (``B_orig / B_comp``).
-
-        Returns ``1.0`` when no compression has happened yet, so the
-        metric is always defined.
-        """
-        with self._lock:
+        """Achieved ratio ``bytes_original / bytes_compressed`` (``1.0`` if empty)."""
+        with self.lock:
             if self.bytes_compressed == 0:
                 return 1.0
             return self.bytes_original / self.bytes_compressed
 
     @property
     def memory_saved_bytes(self) -> int:
-        """Bytes saved versus the raw K/V cache. Floored at 0 (never negative)."""
-        with self._lock:
+        """Bytes saved versus the raw K/V cache, floored at zero."""
+        with self.lock:
             return max(0, self.bytes_original - self.bytes_compressed)
 
 
-@dataclass(frozen=True)
-class CompressionHandle:
-    """Immutable handle returned by :func:`enable_compression`.
+class Compression:
+    """An active compression session on one Hugging Face model.
 
-    Use it to disable the patch or query cumulative stats. The adapter owns
-    mutable runtime state; callers receive snapshots rather than replacing
-    the handle's references.
+    Create sessions with :meth:`enable`; end them with :meth:`disable` or by
+    leaving a ``with`` block.
+
+    Attributes:
+        adapter: the Hugging Face adapter that owns the patch.
+        stats: counters updated by the compressed cache.
     """
 
-    adapter: HF
-    model: Any
-    stats: CompressionStats = field(default_factory=CompressionStats)
+    def __init__(self, adapter: HF, stats: CompressionStats) -> None:
+        """Wrap an already-enabled adapter.
+
+        Args:
+            adapter: the enabled adapter.
+            stats: the counters the adapter updates.
+        """
+        self.adapter = adapter
+        self.stats = stats
+
+    @classmethod
+    def enable(
+        cls,
+        model: Any,
+        method: str = "flash",
+        *,
+        target_memory: float | None = None,
+        ratio: float | None = None,
+        cache_implementation: str = "dynamic",
+        device: torch.device | str | None = None,
+        **options: Any,
+    ) -> Compression:
+        """Enable transparent KV-cache compression on a Hugging Face model.
+
+        Args:
+            model: a Transformers ``PreTrainedModel``.
+            method: compressor name; see :meth:`Compressor.available`.
+            target_memory: target memory as a fraction of the original, e.g.
+                ``0.25`` for 4x compression. Mutually exclusive with ``ratio``.
+            ratio: target compression ratio, e.g. ``3.0``. Mutually exclusive
+                with ``target_memory``. A ratio of ``1.0`` selects ``"pass"``.
+            cache_implementation: ``"dynamic"`` or ``"dynamic_full"``.
+            device: device for stored tensors; inferred from the model if
+                ``None``.
+            **options: compressor options; see :meth:`Compressor.options`.
+
+        Returns:
+            The active session.
+
+        Raises:
+            ValueError: if not exactly one of ``target_memory`` and ``ratio``
+                is given, or ``cache_implementation`` is unsupported.
+            UnsupportedMethodError: if ``method`` is not registered.
+            MethodConfigError: if an option is unknown or invalid.
+        """
+        if target_memory is not None and ratio is None:
+            resolved = TargetMemory(target_memory).ratio
+        elif ratio is not None and target_memory is None:
+            resolved = float(ratio)
+        else:
+            raise ValueError("Exactly one of `target_memory` or `ratio` must be provided.")
+        if resolved == 1.0:
+            method = "pass"
+        if "ratio" in Compressor.options(method):
+            options["ratio"] = resolved
+        compressor = Compressor.create(method, **options)
+        stats = CompressionStats()
+        adapter = HF(
+            model=model,
+            compressor=compressor,
+            cache_implementation=cache_implementation,
+            device=device,
+            stats=stats,
+        )
+        adapter.enable()
+        log.info(
+            "kvfold: compression session started (method=%s ratio=%.2fx model=%s)",
+            method,
+            resolved,
+            type(model).__name__,
+        )
+        return cls(adapter, stats)
 
     @property
-    def is_active(self) -> bool:
-        """``True`` if compression is still active on the model."""
-        return bool(self.adapter.enabled)
+    def model(self) -> Any:
+        """The patched model."""
+        return self.adapter.model
+
+    @property
+    def active(self) -> bool:
+        """``True`` while compression is enabled on the model."""
+        return self.adapter.enabled
 
     def disable(self) -> None:
-        """Disable compression and restore the original behaviour."""
+        """Disable compression and restore the model; idempotent."""
         self.adapter.disable()
-        log.info("kvfold: disabled compression on %s", type(self.model).__name__)
 
-    def stats_dict(self) -> dict[str, float]:
-        """Return cumulative stats as a flat dict for logging / benchmarking.
+    def __enter__(self) -> Compression:
+        """Return this session for use in a ``with`` block."""
+        return self
 
-        Includes both raw counters (call counts, byte totals) and the
-        derived ``compression_ratio`` and ``memory_saved_bytes``.
-        """
-        return self.stats.snapshot()
-
-
-def enable_compression(
-    model: PreTrainedModel,
-    *,
-    method: MethodName = "flash",
-    target_memory: float | None = None,
-    ratio: float | None = None,
-    layer_groups: int = 1,
-    bits: tuple[int, ...] = (0, 2, 4, 8),
-    cache_implementation: str = "dynamic",
-    seed: int = 0,
-    **kwargs: Any,
-) -> CompressionHandle:
-    """Enable transparent KV cache compression on a Hugging Face model.
-
-    Args:
-        model: a ``PreTrainedModel`` returned by ``AutoModelForCausalLM`` or
-            similar.
-        method: compressor name. One of ``jolt``, ``flash``, ``low``,
-            ``int2``, ``int4``, ``int8``, ``fp8``, ``fp16``, ``bf16``, ``pass``.
-        target_memory: target memory as a float fraction of original, such as
-            ``0.25`` for 4× compression. Mutually exclusive with ``ratio``.
-        ratio: target compression ratio as a float (e.g. ``3.0`` for 3×).
-            Mutually exclusive with ``target_memory``.
-        layer_groups: number of contiguous layer groups the allocator splits
-            the model into. The paper uses ``G = 1`` by default; increase to
-            give the allocator finer control.
-        bits: tuple of allowed residual bit-widths the allocator can choose
-            from. Default ``(0, 2, 4, 8)`` matches the paper.
-        cache_implementation: name registered with HF's cache mechanism.
-        seed: seed for randomized components.
-        **kwargs: forwarded to the underlying compressor.
-
-    Returns:
-        :class:`CompressionHandle` used to disable compression or read stats.
-
-    Raises:
-        ValueError: if neither ``target_memory`` nor ``ratio`` is provided,
-            or if both are provided.
-    """
-    if (target_memory is None) == (ratio is None):
-        raise ValueError("Exactly one of `target_memory` or `ratio` must be provided.")
-
-    if target_memory is not None:
-        ratio = parse_target_memory(target_memory)
-    elif ratio is None:
-        raise ValueError("unreachable")
-
-    # ``target_memory=1.0`` is identity — short-circuit so we don't pay
-    # the allocator cost or hand the user a 3x default they didn't ask for.
-    if ratio == 1.0:
-        method = "pass"
-
-    log.info(
-        "kvfold: enabling method=%s ratio=%.2fx on %s",
-        method,
-        ratio,
-        type(model).__name__,
-    )
-
-    from kvfold.adapter.huggingface import HF
-
-    # Translate the public ``target_memory=1.0`` shortcut into the
-    # passthrough compressor to avoid spinning up the allocator at ratio=1.
-    extra: dict[str, Any] = dict(kwargs)
-    if method == "pass":
-        # Pass doesn't accept bits / seed / layer_groups — drop them
-        # so build_compressor() doesn't reject them as unknown kwargs.
-        for k in ("bits", "layer_groups"):
-            extra.pop(k, None)
-
-    adapter = HF(
-        model=model,
-        method=method,
-        ratio=ratio,
-        layer_groups=layer_groups,
-        bits=bits,
-        cache_implementation=cache_implementation,
-        seed=seed,
-        **extra,
-    )
-    handle = CompressionHandle(adapter=adapter, model=model)
-    # Wire the stats object so the patched DynamicCache can update it.
-    adapter.stats_ref = handle.stats
-    adapter.enable()
-    return handle
-
-
-def disable_compression(handle: CompressionHandle) -> None:
-    """Disable compression on a handle returned by :func:`enable_compression`."""
-    handle.disable()
-
-
-def build_compressor(method: str, **kwargs: Any) -> Any:
-    """Construct a configured compressor from its public method name.
-
-    Thin façade over :class:`kvfold.core.dispatch.CompressorRegistry` so
-    users do not have to remember the internal registry path.
-
-    Raises:
-        UnsupportedMethodError: if ``method`` is not registered.
-        MethodConfigError: if any kwarg is unknown or out of range.
-    """
-    from kvfold.core.dispatch import REGISTRY
-
-    return REGISTRY.build(method, **kwargs)
-
-
-def supported_methods() -> tuple[str, ...]:
-    """Tuple of every compression method the dispatcher accepts."""
-    from kvfold.core.dispatch import REGISTRY
-
-    return REGISTRY.names()
-
-
-def method_descriptors() -> tuple[Any, ...]:
-    """Return immutable dispatcher descriptors for every public method.
-
-    Each descriptor exposes the canonical method name, configuration class,
-    implementation class, and capability set. Consumers that need a stable
-    serialization format should project these objects to their own schema
-    instead of inspecting registry internals.
-    """
-    from kvfold.core.dispatch import REGISTRY
-
-    return tuple(REGISTRY.descriptor(name) for name in REGISTRY.names())
-
-
-def parse_target_memory(value: float) -> float:
-    """Convert a target-memory specification to a compression ratio.
-
-    Example:
-        ``0.25`` → ``4.0``
-    """
-    if isinstance(value, bool) or not isinstance(value, (int, float)):
-        raise TypeError(f"target_memory must be a numeric fraction, got {value!r}")
-    if not 0 < value <= 1:
-        raise ValueError(f"target_memory fraction must be in (0, 1], got {value}")
-    return 1.0 / value
+    def __exit__(
+        self,
+        exc_type: type[BaseException] | None,
+        exc: BaseException | None,
+        traceback: TracebackType | None,
+    ) -> None:
+        """Disable compression when leaving a ``with`` block."""
+        self.disable()

@@ -10,7 +10,6 @@ from kvfold.errors import (
     AllocatorNoFeasibleError,
     CacheError,
     CacheMissingLayerError,
-    CacheShapeError,
     CacheValidationError,
     DeviceError,
     DTypeError,
@@ -19,11 +18,12 @@ from kvfold.errors import (
     KVCompressError,
     MethodConfigError,
     MethodError,
+    SerializationError,
     ShapeError,
+    TransformersCompatibilityError,
     UnsupportedMethodError,
     VLLMAPIDriftError,
     VLLMError,
-    VLLMNotAvailableError,
 )
 
 
@@ -33,12 +33,10 @@ def test_base_hierarchy() -> None:
         CacheError,
         CacheValidationError,
         CacheMissingLayerError,
-        CacheShapeError,
         AllocatorError,
         AllocatorNoFeasibleError,
         AllocatorInvalidTargetError,
         VLLMError,
-        VLLMNotAvailableError,
         VLLMAPIDriftError,
         MethodError,
         UnsupportedMethodError,
@@ -48,6 +46,8 @@ def test_base_hierarchy() -> None:
         DeviceError,
         KernelError,
         KernelNotAvailableError,
+        SerializationError,
+        TransformersCompatibilityError,
     ):
         assert issubclass(cls, KVCompressError), cls
 
@@ -92,15 +92,9 @@ def test_allocator_invalid_target_error() -> None:
     assert err.code == "allocator_invalid_target_error"
 
 
-def test_vllm_not_available_error() -> None:
-    err = VLLMNotAvailableError()
-    assert "kvfold[vllm]" in (err.hint or "")
-    assert err.code == "vllm_not_available_error"
-
-
 def test_vllm_api_drift_error() -> None:
-    err = VLLMAPIDriftError(missing="transfer_async")
-    assert err.missing == "transfer_async"
+    err = VLLMAPIDriftError("transfer_async")
+    assert err.detail == "transfer_async"
     assert "transfer_async" in err.message
     assert err.code == "vllm_api_drift_error"
 
@@ -146,12 +140,10 @@ def test_error_codes_unique() -> None:
         CacheError,
         CacheValidationError,
         CacheMissingLayerError,
-        CacheShapeError,
         AllocatorError,
         AllocatorNoFeasibleError,
         AllocatorInvalidTargetError,
         VLLMError,
-        VLLMNotAvailableError,
         VLLMAPIDriftError,
         MethodError,
         UnsupportedMethodError,
@@ -161,6 +153,8 @@ def test_error_codes_unique() -> None:
         DeviceError,
         KernelError,
         KernelNotAvailableError,
+        SerializationError,
+        TransformersCompatibilityError,
     ):
         codes.append(cls.code)
     assert len(codes) == len(set(codes)), f"duplicate codes: {codes}"
@@ -171,7 +165,6 @@ def test_error_codes_unique() -> None:
     [
         KVCompressError("x"),
         CacheError("x"),
-        CacheShapeError("x"),
         AllocatorError("x"),
         VLLMError("x"),
         MethodError("x"),
@@ -191,3 +184,21 @@ def test_typo_in_import_is_a_typo() -> None:
     """Guard against a future rename accidentally exposing an old alias."""
     with pytest.raises(ImportError):
         from kvfold.errors import NotAnError  # noqa: F401
+
+
+def test_method_config_hint_points_at_options() -> None:
+    err = MethodConfigError(method="int4", field="bits", message="unknown")
+    assert err.hint == "see Compressor.options('int4') for valid fields"
+
+
+def test_removed_duplicate_errors_are_gone() -> None:
+    import kvfold.errors
+
+    assert not hasattr(kvfold.errors, "CacheShapeError")
+    assert not hasattr(kvfold.errors, "VLLMNotAvailableError")
+
+
+def test_shape_error_accepts_hint() -> None:
+    err = ShapeError("bad", hint="fix it")
+    assert str(err) == "bad (hint: fix it)"
+    assert err.code == "shape_error"

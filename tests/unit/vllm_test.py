@@ -1,4 +1,4 @@
-"""Tests for the Shape A vLLM helpers (export_kv / import_kv)."""
+"""Tests for the Shape A vLLM bridge (export / import of compressed caches)."""
 
 from __future__ import annotations
 
@@ -9,6 +9,8 @@ from typing import Any
 import pytest
 import torch
 
+from kvfold.adapter.vllm import VllmBridge
+from kvfold.core import FORMAT_VERSION, Jolt
 from kvfold.errors import SerializationError
 
 
@@ -30,7 +32,9 @@ class FakeDynamicCache:
         self.layers = layers
         self.updates: list[tuple[int, torch.Tensor, torch.Tensor]] = []
 
-    def update(self, k: torch.Tensor, v: torch.Tensor, layer_idx: int, cache_kwargs=None):
+    def update(
+        self, k: torch.Tensor, v: torch.Tensor, layer_idx: int, cache_kwargs: object = None
+    ) -> tuple[torch.Tensor, torch.Tensor]:
         self.updates.append((layer_idx, k, v))
         # Patch the layer in place (matches HF behaviour).
         self.layers[layer_idx].keys = k
@@ -47,6 +51,7 @@ class FakeModel:
 
 @pytest.fixture
 def fake_model() -> Any:
+    pytest.importorskip("safetensors")
     torch.manual_seed(0)
     layers = []
     for _ in range(3):
@@ -57,145 +62,200 @@ def fake_model() -> Any:
     return FakeModel(cache)
 
 
-def test_export_writes_safetensors(fake_model: Any, tmp_path: Path) -> None:
-    pytest.importorskip("safetensors")
-    from kvfold.adapter.vllm import export_kv
+def blank_model(model: Any) -> FakeModel:
+    """Return a model whose cache has the same layout as ``model`` but zeros."""
+    layers = [
+        FakeDynamicLayer(torch.zeros_like(layer.keys), torch.zeros_like(layer.values))
+        for layer in model.past_key_values.layers
+    ]
+    return FakeModel(FakeDynamicCache(layers))
 
+
+def write_cells(path: Path, tensors: dict[str, torch.Tensor], sidecar: dict[str, Any]) -> None:
+    """Write a hand-made safetensors file and sidecar."""
+    from safetensors.torch import save_file
+
+    save_file(tensors, str(path))
+    VllmBridge.sidecar_path(path).write_text(json.dumps(sidecar), encoding="utf-8")
+
+
+def test_export_writes_safetensors_and_versioned_sidecar(fake_model: Any, tmp_path: Path) -> None:
     out = tmp_path / "kv.safetensors"
-    meta = export_kv(
-        fake_model,
-        str(out),
-        method="flash",
-        ratio=2.0,
-    )
+    meta = VllmBridge.export_kv(fake_model, out, method="flash", ratio=2.0)
 
     assert out.exists()
-    assert (tmp_path / "kv.safetensors.meta.json").exists()
-    assert len(meta.layers) >= 1
-    # Each layer should have a K and V entry.
-    kinds = {entry.kind for entry in meta.layers}
-    assert kinds == {"key", "value"}
-
-
-def test_export_resolves_compressor_correctly(fake_model: Any, tmp_path: Path) -> None:
-    pytest.importorskip("safetensors")
-    from kvfold.adapter.vllm import export_kv
-
-    out = tmp_path / "kv2.safetensors"
-    meta = export_kv(fake_model, str(out), method="jolt", ratio=2.0)
-    assert meta.method in ("jolt", "flash")  # JoLT method string
-    assert len(meta.layers) > 0
+    sidecar = json.loads(VllmBridge.sidecar_path(out).read_text(encoding="utf-8"))
+    assert sidecar["format_version"] == FORMAT_VERSION
+    assert set(sidecar["cells"]) == {f"{i}/{kind}" for i in range(3) for kind in ("key", "value")}
+    assert {entry.kind for entry in meta.layers} == {"key", "value"}
+    assert meta.method == "flash"
+    assert set(tmp_path.iterdir()) == {out, VllmBridge.sidecar_path(out)}
 
 
 def test_export_uses_passed_compressor(fake_model: Any, tmp_path: Path) -> None:
-    pytest.importorskip("safetensors")
-    from kvfold import Jolt
-    from kvfold.adapter.vllm import export_kv
-
-    comp = Jolt(ratio=4.0)
-    out = tmp_path / "kv3.safetensors"
-    meta = export_kv(fake_model, str(out), compressor=comp)
-    # Pick decisions should reflect the 4x target.
+    meta = VllmBridge.export_kv(fake_model, tmp_path / "kv.safetensors", compressor=Jolt(ratio=4.0))
     assert meta.method == "jolt"
 
 
-def test_export_requires_cache() -> None:
-    from kvfold.adapter.vllm import export_kv
+def test_export_rejects_options_with_compressor(fake_model: Any, tmp_path: Path) -> None:
+    with pytest.raises(ValueError, match="not both"):
+        VllmBridge.export_kv(
+            fake_model, tmp_path / "kv.safetensors", compressor=Jolt(ratio=4.0), ratio=2.0
+        )
 
+
+def test_export_rejects_unknown_option(fake_model: Any, tmp_path: Path) -> None:
+    from kvfold.errors import MethodConfigError
+
+    with pytest.raises(MethodConfigError, match="layer_groups"):
+        VllmBridge.export_kv(fake_model, tmp_path / "kv.safetensors", layer_groups=2)
+
+
+def test_export_requires_cache(tmp_path: Path) -> None:
     class Bare:
         pass
 
     with pytest.raises(RuntimeError, match="could not locate"):
-        export_kv(Bare(), "/tmp/should-not-write.safetensors")
+        VllmBridge.export_kv(Bare(), tmp_path / "kv.safetensors")
 
 
-def test_is_vllm_available_returns_bool() -> None:
-    from kvfold.adapter.vllm import is_vllm_available
-
-    assert isinstance(is_vllm_available(), bool)
-
-
-def test_import_round_trip_recovers_kv_separately(fake_model: Any, tmp_path: Path) -> None:
-    """Regression: import_kv must populate K and V from the sidecar,
-    not pass the same tensor twice.
-
-    Previous implementation wrote ``cache.update(k_v, k_v, layer_idx)``
-    which silently stored K under both slots.
-    """
-    pytest.importorskip("safetensors")
-    from kvfold.adapter.vllm import export_kv, import_kv
-
-    out = tmp_path / "kv.safetensors"
-    export_kv(fake_model, str(out), method="flash", ratio=2.0)
-
-    # New model with the same shape — same layers, all zeros.
-    torch.manual_seed(1)
-    new_layers = []
-    original_k = []
-    original_v = []
-    for layer in fake_model.past_key_values.layers:
-        k = torch.zeros_like(layer.keys)
-        v = torch.zeros_like(layer.values)
-        original_k.append(layer.keys.clone())
-        original_v.append(layer.values.clone())
-        new_layers.append(FakeDynamicLayer(k, v))
-    new_model = FakeModel(FakeDynamicCache(new_layers))
-
-    import_kv(new_model, str(out), target_memory=1.0)
-
-    # K and V should be different (K must not be a copy of V).
-    for layer_idx, (k_new, v_new, k_orig, v_orig) in enumerate(
-        zip(
-            [layer.keys for layer in new_model.past_key_values.layers],
-            [layer.values for layer in new_model.past_key_values.layers],
-            original_k,
-            original_v,
-            strict=False,
-        )
-    ):
-        assert not torch.equal(k_new, v_new), f"layer {layer_idx}: K and V are identical"
-        # Reconstructed K should approximate the original K (lossy).
-        rel_err_k = float(torch.linalg.norm(k_orig - k_new) / torch.linalg.norm(k_orig))
-        rel_err_v = float(torch.linalg.norm(v_orig - v_new) / torch.linalg.norm(v_orig))
-        assert rel_err_k < 1.5, f"layer {layer_idx}: K rel_err {rel_err_k:.3f}"
-        assert rel_err_v < 1.5, f"layer {layer_idx}: V rel_err {rel_err_v:.3f}"
-
-
-def test_import_rejects_malformed_serialized_keys_by_default(
-    fake_model: Any, tmp_path: Path
+def test_export_is_atomic_when_serialisation_fails(
+    fake_model: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Malformed cache files fail before mutating the destination cache."""
-    pytest.importorskip("safetensors")
-    from safetensors.torch import save_file
+    """A failing writer leaves neither a partial file nor a temporary behind."""
+    import safetensors.torch
 
-    from kvfold.adapter.vllm import import_kv
+    def explode(tensors: object, filename: str) -> None:
+        Path(filename).write_bytes(b"partial")
+        raise OSError("disk full")
 
+    monkeypatch.setattr(safetensors.torch, "save_file", explode)
+    out = tmp_path / "kv.safetensors"
+    with pytest.raises(OSError, match="disk full"):
+        VllmBridge.export_kv(fake_model, out, method="int8")
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_export_keeps_previous_files_when_sidecar_fails(
+    fake_model: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Neither target is replaced unless both files were written."""
+    out = tmp_path / "kv.safetensors"
+    VllmBridge.export_kv(fake_model, out, method="int8")
+    before = out.read_bytes(), VllmBridge.sidecar_path(out).read_bytes()
+
+    def explode(*args: object, **kwargs: object) -> str:
+        raise TypeError("not serialisable")
+
+    monkeypatch.setattr(json, "dumps", explode)
+    with pytest.raises(TypeError, match="not serialisable"):
+        VllmBridge.export_kv(fake_model, out, method="int4")
+    assert (out.read_bytes(), VllmBridge.sidecar_path(out).read_bytes()) == before
+    assert set(tmp_path.iterdir()) == {out, VllmBridge.sidecar_path(out)}
+
+
+def test_available_returns_bool() -> None:
+    assert isinstance(VllmBridge.available(), bool)
+
+
+def test_resolve_cache_probes_attributes_in_order() -> None:
+    class Model:
+        kv_cache = "second"
+        cache = "third"
+
+    assert VllmBridge.resolve_cache(Model()) == "second"
+
+
+@pytest.mark.parametrize(
+    ("method", "options", "tolerance"),
+    [("pass", {}, 0.0), ("int8", {}, 0.05), ("flash", {"ratio": 2.0}, 1.0)],
+)
+def test_round_trip_restores_kv(
+    fake_model: Any, tmp_path: Path, method: str, options: dict[str, Any], tolerance: float
+) -> None:
+    out = tmp_path / "kv.safetensors"
+    exported = VllmBridge.export_kv(fake_model, out, method=method, **options)
+    target = blank_model(fake_model)
+
+    imported = VllmBridge.import_kv(target, out)
+
+    assert imported.method == exported.method
+    assert len(imported.layers) == len(exported.layers)
+    pairs = zip(fake_model.past_key_values.layers, target.past_key_values.layers, strict=True)
+    for index, (original, restored) in enumerate(pairs):
+        assert not torch.equal(restored.keys, restored.values), f"layer {index}: K is V"
+        for before, after in ((original.keys, restored.keys), (original.values, restored.values)):
+            error = float(torch.linalg.norm(before - after) / torch.linalg.norm(before))
+            assert error <= tolerance, f"layer {index}: relative error {error:.3f}"
+
+
+def test_import_rejects_mismatched_format_version(fake_model: Any, tmp_path: Path) -> None:
+    out = tmp_path / "kv.safetensors"
+    VllmBridge.export_kv(fake_model, out, method="pass")
+    sidecar_path = VllmBridge.sidecar_path(out)
+    sidecar = json.loads(sidecar_path.read_text(encoding="utf-8"))
+    sidecar["format_version"] = FORMAT_VERSION + 1
+    sidecar_path.write_text(json.dumps(sidecar), encoding="utf-8")
+    target = blank_model(fake_model)
+
+    with pytest.raises(SerializationError, match="format version"):
+        VllmBridge.import_kv(target, out)
+    assert all(torch.count_nonzero(layer.keys) == 0 for layer in target.past_key_values.layers)
+
+
+def test_import_rejects_missing_format_version(fake_model: Any, tmp_path: Path) -> None:
+    out = tmp_path / "kv.safetensors"
+    write_cells(out, {"0/key/value": torch.ones(1)}, {"cells": {}, "cache": {}})
+    with pytest.raises(SerializationError, match="format version"):
+        VllmBridge.import_kv(fake_model, out)
+
+
+def test_import_rejects_malformed_keys_before_mutation(fake_model: Any, tmp_path: Path) -> None:
     out = tmp_path / "malformed.safetensors"
-    save_file({"not-a-cell": torch.ones(1)}, str(out))
-    out.with_suffix(out.suffix + ".meta.json").write_text(
-        json.dumps({"cell_metadata": {}}), encoding="utf-8"
+    write_cells(
+        out,
+        {"not-a-cell": torch.ones(1)},
+        {"format_version": FORMAT_VERSION, "cells": {}, "cache": {}},
     )
     original = [layer.keys.clone() for layer in fake_model.past_key_values.layers]
 
     with pytest.raises(SerializationError, match="malformed serialized tensor key"):
-        import_kv(fake_model, str(out))
-
+        VllmBridge.import_kv(fake_model, out)
     for layer, expected in zip(fake_model.past_key_values.layers, original, strict=True):
         assert torch.equal(layer.keys, expected)
 
 
-def test_import_rejects_unknown_schema_version(fake_model: Any, tmp_path: Path) -> None:
-    """Incompatible serialized metadata fails before cache mutation."""
-    pytest.importorskip("safetensors")
-    from safetensors.torch import save_file
+def test_import_rejects_invalid_sidecar_layout(fake_model: Any, tmp_path: Path) -> None:
+    out = tmp_path / "kv.safetensors"
+    write_cells(out, {"0/key/value": torch.ones(1)}, {"format_version": FORMAT_VERSION})
+    with pytest.raises(SerializationError, match="invalid cache metadata"):
+        VllmBridge.import_kv(fake_model, out)
 
-    from kvfold.adapter.vllm import import_kv
 
-    out = tmp_path / "future.safetensors"
-    save_file({"0/key/value": torch.ones(1)}, str(out))
-    out.with_suffix(out.suffix + ".meta.json").write_text(
-        json.dumps({"schema_version": 99, "cell_metadata": {}}), encoding="utf-8"
-    )
+def test_import_rejects_incomplete_layer(fake_model: Any, tmp_path: Path) -> None:
+    out = tmp_path / "kv.safetensors"
+    VllmBridge.export_kv(fake_model, out, method="pass")
+    from safetensors.torch import load_file, save_file
 
-    with pytest.raises(SerializationError, match="schema version"):
-        import_kv(fake_model, str(out))
+    tensors = {k: v for k, v in load_file(str(out)).items() if not k.startswith("1/value/")}
+    save_file(tensors, str(out))
+    with pytest.raises(SerializationError, match="layer 1 is missing"):
+        VllmBridge.import_kv(blank_model(fake_model), out)
+
+
+def test_import_non_strict_skips_bad_cells(fake_model: Any, tmp_path: Path) -> None:
+    out = tmp_path / "kv.safetensors"
+    VllmBridge.export_kv(fake_model, out, method="pass")
+    from safetensors.torch import load_file, save_file
+
+    tensors = load_file(str(out))
+    tensors["junk"] = torch.ones(1)
+    tensors.pop("2/key/value")
+    save_file(tensors, str(out))
+    target = blank_model(fake_model)
+
+    VllmBridge.import_kv(target, out, strict=False)
+
+    restored = target.past_key_values.layers
+    assert torch.equal(restored[0].keys, fake_model.past_key_values.layers[0].keys)
+    assert torch.count_nonzero(restored[2].keys) == 0
