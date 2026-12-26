@@ -45,10 +45,11 @@ low-rank baselines share the same `Compressor` interface.
 ## Honest summary of results
 
 On captured GPT-2 small K/V (layers 0, 5, 11; 256 tokens; float16) JoLT beats
-the integer quantisers at rates they cannot hit, never loses to plain
-quantisation at equal bytes, and is far better than plain low-rank SVD. It can
-lose to a quantiser at a round ratio just above the quantiser's own rate
-(layer 11 at 4x). The cache of real text is not strongly low-rank. Details
+the integer quantisers at rates they cannot hit, has lower reconstruction
+error than plain quantisation at equal bytes, and is far better than plain
+low-rank SVD. Lower reconstruction error is not lower perplexity, though:
+at 8x `int4` beats JoLT on WikiText-2 perplexity on GPT-2 and TinyLlama. The
+cache of real text is not strongly low-rank. Details
 and every number are in [Measured results](research/results.md).
 
 ## Out of scope

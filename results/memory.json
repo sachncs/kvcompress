@@ -8,8 +8,8 @@
     "platform": "macOS-26.7.6-arm64-arm-64bit",
     "cuda": null,
     "threads": 6,
-    "git_commit": "1857b1d6731fb15d91f304b2d9205e9c47743bb7",
-    "created": "2026-12-26T16:35:27+00:00",
+    "git_commit": "9eb36bb3139d67485b4027d559a65dbded623f57",
+    "created": "2026-12-26T18:30:22+00:00",
     "extra": {
       "benchmark": "memory"
     }

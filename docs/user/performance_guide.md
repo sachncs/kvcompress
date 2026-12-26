@@ -10,13 +10,13 @@ Silicon CPU. Your model, context and hardware will differ, so measure.
 Reconstruction error per layer, as the root mean of the K and V relative
 errors:
 
-| Target | JoLT (layers 0 / 5 / 11) | Nearest quantiser (layers 0 / 5 / 11) |
-|---|---|---|
-| 2x | 0.024 / 0.021 / 0.029 at 2.00x to 2.03x | `int8` 0.010 / 0.010 / 0.012 at 2.00x |
-| 3x | 0.064 / 0.067 / 0.093 at 3.02x | none: `int8` is 2x, `int4` is 3.99x |
-| 4x | 0.127 / 0.117 / 0.152 at 4.01x | `int4` 0.142 / 0.130 / 0.131 at 3.99x |
-| 6x | 0.212 / 0.234 / 0.280 at 6.01x to 6.04x | none |
-| 8x | 0.292 / 0.327 / 0.389 at 8.08x to 8.15x | `int2` 0.457 / 0.419 / 0.381 at 7.96x |
+| Target | JoLT (layers 0 / 5 / 11) | Nearest quantiser (layers 0 / 5 / 11) | JoLT at the quantiser's bytes |
+|---|---|---|---|
+| 2x | 0.024 / 0.021 / 0.029 at 2.00x to 2.03x | `int8` 0.010 / 0.010 / 0.012 at 2.00x | 0.009 / 0.009 / 0.012 |
+| 3x | 0.064 / 0.067 / 0.093 at 3.02x | none: `int8` is 2x, `int4` is 3.99x | - |
+| 4x | 0.127 / 0.117 / 0.152 at 4.01x | `int4` 0.142 / 0.130 / 0.131 at 3.99x | 0.125 / 0.116 / 0.125 |
+| 6x | 0.212 / 0.234 / 0.280 at 6.01x to 6.04x | none | - |
+| 8x | 0.292 / 0.327 / 0.389 at 8.08x to 8.15x | `int2` 0.457 / 0.419 / 0.381 at 7.96x | 0.294 / 0.323 / 0.362 |
 
 Model quality is a different matter. WikiText-2 perplexity (see
 [Measured results](../research/results.md#perplexity); ratios relative to a
@@ -24,15 +24,18 @@ float32 cache):
 
 | Ratio | GPT-2 small | TinyLlama 1.1B |
 |---|---|---|
-| 4x | `int8` **26.22**, `jolt` 26.31 | `int8` 9.97, `jolt` **9.96** |
-| 8x | `int4` **27.69**, `jolt` 31.62 | `int4` **13.08**, `jolt` 18.91 |
+| 4x | `int8` **26.22**, `jolt` 26.35 | `int8` 9.97, `jolt` **9.96** |
+| 8x | `int4` **27.69**, `jolt` 31.58 | `int4` **13.08**, `jolt` 18.99 |
 
 Reading it:
 
 - **If a plain quantiser exists at your ratio, use it.** `int8` is about
-  lossless at 2x relative to float16. `int4` at about 4x relative to float16
-  beats JoLT on perplexity, even though JoLT's reconstruction error is
-  similar or lower.
+  lossless at 2x relative to float16. At equal memory JoLT has lower
+  reconstruction error than every quantiser (last column), but `int4` at
+  about 4x relative to float16 still beats it on perplexity.
+- **Compare at equal memory.** A quantiser lands just under its round ratio
+  (`int4` is 3.99x), so `ratio=4.0` gives JoLT slightly less memory than
+  `int4`. Pass the quantiser's achieved ratio for a fair comparison.
 - **Use JoLT for ratios no quantiser offers**, such as 3x or 6x relative to
   float16, or when you need a byte budget met exactly.
 - `low` (plain SVD) is far worse everywhere (0.38 to 0.80).

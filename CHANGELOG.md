@@ -111,6 +111,12 @@ algorithm. Results produced by JoLT or Flash with 0.2 are not meaningful (see
   The projection cache (`Jolt.projections`) and Gaussian noise calibrations
   (`Jolt.calibrations`) are owned by each `Jolt` instead of module or class
   globals; `kvfold.core.jl.CACHE` and `QuantisationNoise.memo` are removed.
+- `results/perplexity.json`: WikiText-2 perplexity at equal memory on GPT-2
+  small and TinyLlama 1.1B (`scripts/measure_perplexity.py`). At equal bytes
+  JoLT ties `int8`, loses to `int4` (31.6 against 27.7 on GPT-2, 19.0
+  against 13.1 on TinyLlama) and beats `int2` on GPT-2 only. All results
+  and docs tables regenerated at `9eb36bb`; comparisons are now stated at
+  equal memory.
 - The reconstruction benchmark reruns JoLT at every fixed-rate contender's
   exact byte count (rows labelled `jolt=int4` and so on;
   `ReconstructionBenchmark.matched`). Quantisers rarely land on a round ratio

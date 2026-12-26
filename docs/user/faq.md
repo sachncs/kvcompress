@@ -55,7 +55,9 @@ implementation works; nothing is fused into attention.
 ### Where is the perplexity reproduction?
 
 `kvfold perplexity` (class `kvfold.paper.PerplexityBenchmark`) measures
-WikiText-2 perplexity at each ratio. No perplexity results are committed.
+WikiText-2 perplexity at each ratio. Results for GPT-2 small and TinyLlama
+1.1B, with each JoLT run at the quantiser's exact memory, are in
+`results/perplexity.json` and [Measured results](../research/results.md#perplexity).
 
 ### How do I add my own method?
 

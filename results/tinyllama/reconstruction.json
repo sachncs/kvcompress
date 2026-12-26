@@ -8,8 +8,8 @@
     "platform": "macOS-26.7.6-arm64-arm-64bit",
     "cuda": null,
     "threads": 6,
-    "git_commit": "1857b1d6731fb15d91f304b2d9205e9c47743bb7",
-    "created": "2026-12-26T16:38:10+00:00",
+    "git_commit": "9eb36bb3139d67485b4027d559a65dbded623f57",
+    "created": "2026-12-26T18:30:53+00:00",
     "extra": {
       "benchmark": "reconstruction"
     }
@@ -40,20 +40,22 @@
       "fp8",
       "int4",
       "int2",
+      "fp16",
       "jolt@4x",
       "flash@4x",
       "low@4x",
       "jolt@8x",
       "flash@8x",
       "low@8x"
-    ]
+    ],
+    "matched": "jolt"
   },
   "results": [
     {
       "sample": "tinyllama/layer0",
       "label": "jolt@2x",
       "method": "jolt",
-      "rel_err_k": 0.030657164163642968,
+      "rel_err_k": 0.03125565459132459,
       "rel_err_v": 0.008930810952883098,
       "bytes_k": 65156,
       "bytes_v": 65792,
@@ -63,7 +65,7 @@
       "sample": "tinyllama/layer0",
       "label": "flash@2x",
       "method": "flash",
-      "rel_err_k": 0.030830878863725705,
+      "rel_err_k": 0.031256211568570065,
       "rel_err_v": 0.008930810952883098,
       "bytes_k": 65156,
       "bytes_v": 65792,
@@ -91,10 +93,30 @@
     },
     {
       "sample": "tinyllama/layer0",
+      "label": "jolt=int8",
+      "method": "jolt",
+      "rel_err_k": 0.0077262293138085575,
+      "rel_err_v": 0.008930810952883098,
+      "bytes_k": 65792,
+      "bytes_v": 65792,
+      "ratio_achieved": 1.9922178988326849
+    },
+    {
+      "sample": "tinyllama/layer0",
       "label": "fp8",
       "method": "fp8",
       "rel_err_k": 0.025495791740044415,
       "rel_err_v": 0.026315111427135215,
+      "bytes_k": 65792,
+      "bytes_v": 65792,
+      "ratio_achieved": 1.9922178988326849
+    },
+    {
+      "sample": "tinyllama/layer0",
+      "label": "jolt=fp8",
+      "method": "jolt",
+      "rel_err_k": 0.0077262293138085575,
+      "rel_err_v": 0.008930810952883098,
       "bytes_k": 65792,
       "bytes_v": 65792,
       "ratio_achieved": 1.9922178988326849
@@ -111,6 +133,16 @@
     },
     {
       "sample": "tinyllama/layer0",
+      "label": "jolt=int4",
+      "method": "jolt",
+      "rel_err_k": 0.11569343610515369,
+      "rel_err_v": 0.128532586382491,
+      "bytes_k": 33024,
+      "bytes_v": 33024,
+      "ratio_achieved": 3.9689922480620154
+    },
+    {
+      "sample": "tinyllama/layer0",
       "label": "int2",
       "method": "int2",
       "rel_err_k": 0.40709714542658915,
@@ -121,23 +153,43 @@
     },
     {
       "sample": "tinyllama/layer0",
+      "label": "jolt=int2",
+      "method": "jolt",
+      "rel_err_k": 0.2883019171778794,
+      "rel_err_v": 0.35110491222490753,
+      "bytes_k": 20116,
+      "bytes_v": 13092,
+      "ratio_achieved": 7.894001445434835
+    },
+    {
+      "sample": "tinyllama/layer0",
+      "label": "fp16",
+      "method": "fp16",
+      "rel_err_k": 0.0,
+      "rel_err_v": 0.0,
+      "bytes_k": 131072,
+      "bytes_v": 131072,
+      "ratio_achieved": 1.0
+    },
+    {
+      "sample": "tinyllama/layer0",
       "label": "jolt@4x",
       "method": "jolt",
-      "rel_err_k": 0.16683837775655672,
-      "rel_err_v": 0.128532586382491,
-      "bytes_k": 32452,
-      "bytes_v": 33024,
-      "ratio_achieved": 4.003665465208626
+      "rel_err_k": 0.08818674446178017,
+      "rel_err_v": 0.17515520376629873,
+      "bytes_k": 34772,
+      "bytes_v": 30724,
+      "ratio_achieved": 4.002442897276169
     },
     {
       "sample": "tinyllama/layer0",
       "label": "flash@4x",
       "method": "flash",
-      "rel_err_k": 0.16712813032521137,
-      "rel_err_v": 0.128532586382491,
-      "bytes_k": 32452,
-      "bytes_v": 33024,
-      "ratio_achieved": 4.003665465208626
+      "rel_err_k": 0.08818672749800618,
+      "rel_err_v": 0.17511562641856976,
+      "bytes_k": 34772,
+      "bytes_v": 30724,
+      "ratio_achieved": 4.002442897276169
     },
     {
       "sample": "tinyllama/layer0",
@@ -153,21 +205,21 @@
       "sample": "tinyllama/layer0",
       "label": "jolt@8x",
       "method": "jolt",
-      "rel_err_k": 0.2884380118818797,
-      "rel_err_v": 0.36367395955589427,
-      "bytes_k": 20404,
-      "bytes_v": 12332,
-      "ratio_achieved": 8.007820136852395
+      "rel_err_k": 0.2883019171778794,
+      "rel_err_v": 0.3522581834617109,
+      "bytes_k": 20116,
+      "bytes_v": 12644,
+      "ratio_achieved": 8.001953601953602
     },
     {
       "sample": "tinyllama/layer0",
       "label": "flash@8x",
       "method": "flash",
-      "rel_err_k": 0.2884385321042815,
-      "rel_err_v": 0.36369716371261435,
-      "bytes_k": 20404,
-      "bytes_v": 12332,
-      "ratio_achieved": 8.007820136852395
+      "rel_err_k": 0.2883007862596145,
+      "rel_err_v": 0.3523071269789202,
+      "bytes_k": 20116,
+      "bytes_v": 12644,
+      "ratio_achieved": 8.001953601953602
     },
     {
       "sample": "tinyllama/layer0",
@@ -221,10 +273,30 @@
     },
     {
       "sample": "tinyllama/layer10",
+      "label": "jolt=int8",
+      "method": "jolt",
+      "rel_err_k": 0.006317713141797824,
+      "rel_err_v": 0.008846869927930486,
+      "bytes_k": 65792,
+      "bytes_v": 65792,
+      "ratio_achieved": 1.9922178988326849
+    },
+    {
+      "sample": "tinyllama/layer10",
       "label": "fp8",
       "method": "fp8",
       "rel_err_k": 0.026318986714385026,
       "rel_err_v": 0.026227998349795226,
+      "bytes_k": 65792,
+      "bytes_v": 65792,
+      "ratio_achieved": 1.9922178988326849
+    },
+    {
+      "sample": "tinyllama/layer10",
+      "label": "jolt=fp8",
+      "method": "jolt",
+      "rel_err_k": 0.006317713141797824,
+      "rel_err_v": 0.008846869927930486,
       "bytes_k": 65792,
       "bytes_v": 65792,
       "ratio_achieved": 1.9922178988326849
@@ -241,6 +313,16 @@
     },
     {
       "sample": "tinyllama/layer10",
+      "label": "jolt=int4",
+      "method": "jolt",
+      "rel_err_k": 0.09245607668838024,
+      "rel_err_v": 0.12044554461484598,
+      "bytes_k": 33024,
+      "bytes_v": 33024,
+      "ratio_achieved": 3.9689922480620154
+    },
+    {
+      "sample": "tinyllama/layer10",
       "label": "int2",
       "method": "int2",
       "rel_err_k": 0.353174069326487,
@@ -248,6 +330,26 @@
       "bytes_k": 16640,
       "bytes_v": 16640,
       "ratio_achieved": 7.876923076923077
+    },
+    {
+      "sample": "tinyllama/layer10",
+      "label": "jolt=int2",
+      "method": "jolt",
+      "rel_err_k": 0.3275238576467689,
+      "rel_err_v": 0.3716871247126018,
+      "bytes_k": 16640,
+      "bytes_v": 16640,
+      "ratio_achieved": 7.876923076923077
+    },
+    {
+      "sample": "tinyllama/layer10",
+      "label": "fp16",
+      "method": "fp16",
+      "rel_err_k": 0.0,
+      "rel_err_v": 0.0,
+      "bytes_k": 131072,
+      "bytes_v": 131072,
+      "ratio_achieved": 1.0
     },
     {
       "sample": "tinyllama/layer10",
@@ -314,7 +416,7 @@
       "label": "jolt@2x",
       "method": "jolt",
       "rel_err_k": 0.039002925982841705,
-      "rel_err_v": 0.009612630865877523,
+      "rel_err_v": 0.009392989453757963,
       "bytes_k": 64852,
       "bytes_v": 65792,
       "ratio_achieved": 2.0065521570068277
@@ -324,7 +426,7 @@
       "label": "flash@2x",
       "method": "flash",
       "rel_err_k": 0.03901452552418006,
-      "rel_err_v": 0.009612630865877523,
+      "rel_err_v": 0.009392989453757963,
       "bytes_k": 64852,
       "bytes_v": 65792,
       "ratio_achieved": 2.0065521570068277
@@ -351,6 +453,16 @@
     },
     {
       "sample": "tinyllama/layer21",
+      "label": "jolt=int8",
+      "method": "jolt",
+      "rel_err_k": 0.006325868304849924,
+      "rel_err_v": 0.009392989453757963,
+      "bytes_k": 65792,
+      "bytes_v": 65792,
+      "ratio_achieved": 1.9922178988326849
+    },
+    {
+      "sample": "tinyllama/layer21",
       "label": "fp8",
       "method": "fp8",
       "rel_err_k": 0.026526085329054386,
@@ -361,8 +473,28 @@
     },
     {
       "sample": "tinyllama/layer21",
+      "label": "jolt=fp8",
+      "method": "jolt",
+      "rel_err_k": 0.006325868304849924,
+      "rel_err_v": 0.009392989453757963,
+      "bytes_k": 65792,
+      "bytes_v": 65792,
+      "ratio_achieved": 1.9922178988326849
+    },
+    {
+      "sample": "tinyllama/layer21",
       "label": "int4",
       "method": "int4",
+      "rel_err_k": 0.09317549254048398,
+      "rel_err_v": 0.12408285672747299,
+      "bytes_k": 33024,
+      "bytes_v": 33024,
+      "ratio_achieved": 3.9689922480620154
+    },
+    {
+      "sample": "tinyllama/layer21",
+      "label": "jolt=int4",
+      "method": "jolt",
       "rel_err_k": 0.09317549254048398,
       "rel_err_v": 0.12408285672747299,
       "bytes_k": 33024,
@@ -381,10 +513,30 @@
     },
     {
       "sample": "tinyllama/layer21",
+      "label": "jolt=int2",
+      "method": "jolt",
+      "rel_err_k": 0.334699254805728,
+      "rel_err_v": 0.37059808522928195,
+      "bytes_k": 16640,
+      "bytes_v": 16640,
+      "ratio_achieved": 7.876923076923077
+    },
+    {
+      "sample": "tinyllama/layer21",
+      "label": "fp16",
+      "method": "fp16",
+      "rel_err_k": 0.0,
+      "rel_err_v": 0.0,
+      "bytes_k": 131072,
+      "bytes_v": 131072,
+      "ratio_achieved": 1.0
+    },
+    {
+      "sample": "tinyllama/layer21",
       "label": "jolt@4x",
       "method": "jolt",
       "rel_err_k": 0.17551866136547953,
-      "rel_err_v": 0.12566422598490937,
+      "rel_err_v": 0.12408285672747299,
       "bytes_k": 32212,
       "bytes_v": 33024,
       "ratio_achieved": 4.018394751364277
@@ -394,7 +546,7 @@
       "label": "flash@4x",
       "method": "flash",
       "rel_err_k": 0.17680595917933822,
-      "rel_err_v": 0.12566422598490937,
+      "rel_err_v": 0.12408285672747299,
       "bytes_k": 32212,
       "bytes_v": 33024,
       "ratio_achieved": 4.018394751364277

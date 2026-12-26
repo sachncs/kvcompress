@@ -12,9 +12,9 @@ from them. Do not edit numbers by hand: rerun the benchmarks and regenerate.
 
 | File | Commit | Created (UTC) | torch | Python | Platform | Device | Threads | Seed |
 |---|---|---|---|---|---|---|---:|---:|
-| `memory.json` | `1857b1d` | 2026-12-26T16:35:27+00:00 | 2.11.0 | 3.12.14 | `macOS-26.7.6-arm64-arm-64bit` | cpu | 6 | 0 |
-| `speed.json` | `1857b1d` | 2026-12-26T16:40:17+00:00 | 2.11.0 | 3.12.14 | `macOS-26.7.6-arm64-arm-64bit` | cpu | 6 | 0 |
-| `reconstruction.json` | `1857b1d` | 2026-12-26T16:35:51+00:00 | 2.11.0 | 3.12.14 | `macOS-26.7.6-arm64-arm-64bit` | cpu | 6 | 0 |
+| `memory.json` | `9eb36bb` | 2026-12-26T18:30:22+00:00 | 2.11.0 | 3.12.14 | `macOS-26.7.6-arm64-arm-64bit` | cpu | 6 | 0 |
+| `speed.json` | `9eb36bb` | 2026-12-26T18:30:26+00:00 | 2.11.0 | 3.12.14 | `macOS-26.7.6-arm64-arm-64bit` | cpu | 6 | 0 |
+| `reconstruction.json` | `9eb36bb` | 2026-12-26T18:30:47+00:00 | 2.11.0 | 3.12.14 | `macOS-26.7.6-arm64-arm-64bit` | cpu | 6 | 0 |
 
 Regenerate all three with:
 
@@ -24,6 +24,11 @@ kvfold benchmark --kv tests/fixtures/kv/gpt2.safetensors \
     --method int4 --method int2 --method fp16 \
     --ratio 2 --ratio 4 --ratio 8 --output-dir results
 ```
+
+`perplexity.json` is WikiText-2 perplexity on GPT-2 small and TinyLlama 1.1B,
+with JoLT (and Flash) run at each integer quantiser's exact memory;
+regenerate it with
+`HF_HUB_OFFLINE=1 uv run --frozen --extra paper python scripts/measure_perplexity.py`.
 
 `tinyllama/reconstruction.json` is the reconstruction suite on the TinyLlama
 fixture (`tests/fixtures/kv/tinyllama.safetensors`), regenerated with
@@ -39,9 +44,13 @@ fixture (`tests/fixtures/kv/tinyllama.safetensors`), regenerated with
 | gpt2/layer0 | `flash@2x` | 2.00x | 0.033 | 0.008 | 190,724 | 202,468 |
 | gpt2/layer0 | `low@2x` | 2.02x | 0.302 | 0.439 | 194,556 | 194,556 |
 | gpt2/layer0 | `int8` | 2.00x | 0.009 | 0.011 | 196,864 | 196,864 |
+| gpt2/layer0 | `jolt=int8` | 2.00x | 0.009 | 0.009 | 196,864 | 196,864 |
 | gpt2/layer0 | `fp8` | 2.00x | 0.027 | 0.026 | 196,864 | 196,864 |
+| gpt2/layer0 | `jolt=fp8` | 2.00x | 0.009 | 0.009 | 196,864 | 196,864 |
 | gpt2/layer0 | `int4` | 3.99x | 0.126 | 0.156 | 98,560 | 98,560 |
+| gpt2/layer0 | `jolt=int4` | 3.99x | 0.155 | 0.084 | 84,228 | 112,788 |
 | gpt2/layer0 | `int2` | 7.96x | 0.417 | 0.494 | 49,408 | 49,408 |
+| gpt2/layer0 | `jolt=int2` | 7.98x | 0.334 | 0.247 | 30,724 | 67,844 |
 | gpt2/layer0 | `fp16` | 1.00x | 0.000 | 0.000 | 393,216 | 393,216 |
 | gpt2/layer0 | `jolt@4x` | 4.01x | 0.159 | 0.084 | 82,180 | 114,148 |
 | gpt2/layer0 | `flash@4x` | 4.01x | 0.159 | 0.084 | 82,180 | 114,148 |
@@ -53,9 +62,13 @@ fixture (`tests/fixtures/kv/tinyllama.safetensors`), regenerated with
 | gpt2/layer5 | `flash@2x` | 2.03x | 0.028 | 0.010 | 190,724 | 196,864 |
 | gpt2/layer5 | `low@2x` | 2.02x | 0.318 | 0.552 | 194,556 | 194,556 |
 | gpt2/layer5 | `int8` | 2.00x | 0.010 | 0.010 | 196,864 | 196,864 |
+| gpt2/layer5 | `jolt=int8` | 2.00x | 0.008 | 0.010 | 196,864 | 196,864 |
 | gpt2/layer5 | `fp8` | 2.00x | 0.027 | 0.027 | 196,864 | 196,864 |
+| gpt2/layer5 | `jolt=fp8` | 2.00x | 0.008 | 0.010 | 196,864 | 196,864 |
 | gpt2/layer5 | `int4` | 3.99x | 0.133 | 0.127 | 98,560 | 98,560 |
+| gpt2/layer5 | `jolt=int4` | 3.99x | 0.110 | 0.121 | 98,560 | 98,560 |
 | gpt2/layer5 | `int2` | 7.96x | 0.449 | 0.387 | 49,408 | 49,408 |
+| gpt2/layer5 | `jolt=int2` | 7.98x | 0.337 | 0.308 | 34,820 | 63,748 |
 | gpt2/layer5 | `fp16` | 1.00x | 0.000 | 0.000 | 393,216 | 393,216 |
 | gpt2/layer5 | `jolt@4x` | 4.01x | 0.128 | 0.105 | 86,276 | 109,796 |
 | gpt2/layer5 | `flash@4x` | 4.03x | 0.117 | 0.121 | 96,516 | 98,560 |
@@ -67,9 +80,13 @@ fixture (`tests/fixtures/kv/tinyllama.safetensors`), regenerated with
 | gpt2/layer11 | `flash@2x` | 2.03x | 0.038 | 0.015 | 190,724 | 196,864 |
 | gpt2/layer11 | `low@2x` | 2.02x | 0.445 | 0.553 | 194,556 | 194,556 |
 | gpt2/layer11 | `int8` | 2.00x | 0.009 | 0.015 | 196,864 | 196,864 |
+| gpt2/layer11 | `jolt=int8` | 2.00x | 0.008 | 0.015 | 196,864 | 196,864 |
 | gpt2/layer11 | `fp8` | 2.00x | 0.027 | 0.026 | 196,864 | 196,864 |
+| gpt2/layer11 | `jolt=fp8` | 2.00x | 0.008 | 0.015 | 196,864 | 196,864 |
 | gpt2/layer11 | `int4` | 3.99x | 0.114 | 0.147 | 98,560 | 98,560 |
+| gpt2/layer11 | `jolt=int4` | 3.99x | 0.107 | 0.140 | 98,560 | 98,560 |
 | gpt2/layer11 | `int2` | 7.96x | 0.367 | 0.395 | 49,408 | 49,408 |
+| gpt2/layer11 | `jolt=int2` | 7.96x | 0.347 | 0.377 | 49,408 | 49,408 |
 | gpt2/layer11 | `fp16` | 1.00x | 0.000 | 0.000 | 393,216 | 393,216 |
 | gpt2/layer11 | `jolt@4x` | 4.01x | 0.169 | 0.134 | 86,276 | 109,796 |
 | gpt2/layer11 | `flash@4x` | 4.01x | 0.169 | 0.134 | 86,276 | 109,796 |
@@ -139,48 +156,48 @@ the half-width reported in the JSON.
 
 | Sample | Contender | Compress mean | Compress 95% CI | Restore mean | Restore 95% CI |
 |---|---|---:|---:|---:|---:|
-| gpt2/layer0 | `jolt@2x` | 156.12 | 1.64 | 1.39 | 0.02 |
-| gpt2/layer0 | `flash@2x` | 143.25 | 1.83 | 1.39 | 0.02 |
-| gpt2/layer0 | `low@2x` | 6.35 | 0.04 | 0.37 | 0.04 |
-| gpt2/layer0 | `int8` | 0.99 | 0.04 | 0.64 | 0.03 |
-| gpt2/layer0 | `fp8` | 0.61 | 0.02 | 0.36 | 0.03 |
-| gpt2/layer0 | `int4` | 17.31 | 0.21 | 1.19 | 0.03 |
-| gpt2/layer0 | `int2` | 17.72 | 0.32 | 1.75 | 0.04 |
+| gpt2/layer0 | `jolt@2x` | 183.55 | 22.08 | 0.90 | 0.01 |
+| gpt2/layer0 | `flash@2x` | 144.46 | 4.56 | 0.95 | 0.02 |
+| gpt2/layer0 | `low@2x` | 5.71 | 0.17 | 0.25 | 0.01 |
+| gpt2/layer0 | `int8` | 0.75 | 0.06 | 0.42 | 0.04 |
+| gpt2/layer0 | `fp8` | 0.42 | 0.02 | 0.24 | 0.01 |
+| gpt2/layer0 | `int4` | 9.03 | 0.83 | 0.71 | 0.02 |
+| gpt2/layer0 | `int2` | 11.34 | 0.49 | 0.95 | 0.02 |
 | gpt2/layer0 | `fp16` | 0.01 | 0.00 | 0.00 | 0.00 |
-| gpt2/layer0 | `jolt@4x` | 172.78 | 6.08 | 1.98 | 0.09 |
-| gpt2/layer0 | `flash@4x` | 145.16 | 7.28 | 2.48 | 0.32 |
-| gpt2/layer0 | `low@4x` | 7.34 | 0.64 | 0.35 | 0.02 |
-| gpt2/layer0 | `jolt@8x` | 157.52 | 1.71 | 1.34 | 0.07 |
-| gpt2/layer0 | `flash@8x` | 132.64 | 1.83 | 1.31 | 0.07 |
-| gpt2/layer0 | `low@8x` | 6.28 | 0.09 | 0.17 | 0.01 |
-| gpt2/layer5 | `jolt@2x` | 146.33 | 2.94 | 1.37 | 0.10 |
-| gpt2/layer5 | `flash@2x` | 139.87 | 5.70 | 1.58 | 0.10 |
-| gpt2/layer5 | `low@2x` | 6.63 | 0.26 | 0.36 | 0.03 |
-| gpt2/layer5 | `int8` | 1.03 | 0.06 | 0.64 | 0.03 |
-| gpt2/layer5 | `fp8` | 0.61 | 0.03 | 0.34 | 0.01 |
-| gpt2/layer5 | `int4` | 17.76 | 0.34 | 1.20 | 0.01 |
-| gpt2/layer5 | `int2` | 17.89 | 0.17 | 1.74 | 0.09 |
+| gpt2/layer0 | `jolt@4x` | 164.78 | 5.34 | 1.23 | 0.03 |
+| gpt2/layer0 | `flash@4x` | 141.05 | 3.92 | 1.25 | 0.09 |
+| gpt2/layer0 | `low@4x` | 5.74 | 0.20 | 0.23 | 0.00 |
+| gpt2/layer0 | `jolt@8x` | 162.45 | 2.70 | 0.86 | 0.03 |
+| gpt2/layer0 | `flash@8x` | 142.89 | 7.32 | 0.72 | 0.03 |
+| gpt2/layer0 | `low@8x` | 5.60 | 0.18 | 0.16 | 0.01 |
+| gpt2/layer5 | `jolt@2x` | 161.71 | 4.49 | 0.93 | 0.11 |
+| gpt2/layer5 | `flash@2x` | 139.63 | 9.69 | 0.85 | 0.02 |
+| gpt2/layer5 | `low@2x` | 5.60 | 0.07 | 0.24 | 0.02 |
+| gpt2/layer5 | `int8` | 0.62 | 0.04 | 0.40 | 0.02 |
+| gpt2/layer5 | `fp8` | 0.41 | 0.02 | 0.23 | 0.01 |
+| gpt2/layer5 | `int4` | 9.31 | 1.37 | 0.71 | 0.01 |
+| gpt2/layer5 | `int2` | 10.75 | 0.75 | 0.99 | 0.04 |
 | gpt2/layer5 | `fp16` | 0.01 | 0.00 | 0.00 | 0.00 |
-| gpt2/layer5 | `jolt@4x` | 169.31 | 1.83 | 1.96 | 0.03 |
-| gpt2/layer5 | `flash@4x` | 146.35 | 6.15 | 1.86 | 0.07 |
-| gpt2/layer5 | `low@4x` | 6.72 | 0.43 | 0.35 | 0.01 |
-| gpt2/layer5 | `jolt@8x` | 163.57 | 2.03 | 1.51 | 0.13 |
-| gpt2/layer5 | `flash@8x` | 132.17 | 1.36 | 1.30 | 0.03 |
-| gpt2/layer5 | `low@8x` | 6.13 | 0.05 | 0.17 | 0.01 |
-| gpt2/layer11 | `jolt@2x` | 159.45 | 11.34 | 1.45 | 0.15 |
-| gpt2/layer11 | `flash@2x` | 141.75 | 1.96 | 1.47 | 0.12 |
-| gpt2/layer11 | `low@2x` | 6.49 | 0.12 | 0.37 | 0.03 |
-| gpt2/layer11 | `int8` | 0.96 | 0.07 | 0.60 | 0.04 |
-| gpt2/layer11 | `fp8` | 0.64 | 0.05 | 0.35 | 0.01 |
-| gpt2/layer11 | `int4` | 17.59 | 0.48 | 1.19 | 0.08 |
-| gpt2/layer11 | `int2` | 18.33 | 0.73 | 1.92 | 0.16 |
+| gpt2/layer5 | `jolt@4x` | 165.49 | 6.11 | 1.28 | 0.03 |
+| gpt2/layer5 | `flash@4x` | 134.54 | 1.09 | 1.23 | 0.03 |
+| gpt2/layer5 | `low@4x` | 5.65 | 0.08 | 0.23 | 0.01 |
+| gpt2/layer5 | `jolt@8x` | 173.76 | 35.28 | 0.83 | 0.02 |
+| gpt2/layer5 | `flash@8x` | 133.44 | 5.73 | 0.93 | 0.08 |
+| gpt2/layer5 | `low@8x` | 5.36 | 0.03 | 0.14 | 0.01 |
+| gpt2/layer11 | `jolt@2x` | 153.98 | 5.29 | 0.79 | 0.03 |
+| gpt2/layer11 | `flash@2x` | 212.96 | 8.33 | 0.92 | 0.02 |
+| gpt2/layer11 | `low@2x` | 5.59 | 0.06 | 0.23 | 0.01 |
+| gpt2/layer11 | `int8` | 0.63 | 0.02 | 0.40 | 0.02 |
+| gpt2/layer11 | `fp8` | 0.41 | 0.01 | 0.24 | 0.01 |
+| gpt2/layer11 | `int4` | 8.94 | 1.48 | 0.74 | 0.01 |
+| gpt2/layer11 | `int2` | 8.19 | 0.49 | 0.69 | 0.02 |
 | gpt2/layer11 | `fp16` | 0.01 | 0.00 | 0.00 | 0.00 |
-| gpt2/layer11 | `jolt@4x` | 183.51 | 8.26 | 2.00 | 0.04 |
-| gpt2/layer11 | `flash@4x` | 153.90 | 10.86 | 2.34 | 0.15 |
-| gpt2/layer11 | `low@4x` | 6.81 | 0.17 | 0.37 | 0.03 |
-| gpt2/layer11 | `jolt@8x` | 146.68 | 2.81 | 1.26 | 0.06 |
-| gpt2/layer11 | `flash@8x` | 126.70 | 2.87 | 1.22 | 0.06 |
-| gpt2/layer11 | `low@8x` | 6.31 | 0.44 | 0.30 | 0.22 |
+| gpt2/layer11 | `jolt@4x` | 186.26 | 29.51 | 2.37 | 0.17 |
+| gpt2/layer11 | `flash@4x` | 254.23 | 62.60 | 1.45 | 0.10 |
+| gpt2/layer11 | `low@4x` | 6.06 | 0.19 | 0.25 | 0.01 |
+| gpt2/layer11 | `jolt@8x` | 144.11 | 7.91 | 0.69 | 0.07 |
+| gpt2/layer11 | `flash@8x` | 146.42 | 9.74 | 0.90 | 0.01 |
+| gpt2/layer11 | `low@8x` | 5.94 | 0.06 | 0.15 | 0.01 |
 
 ## Reading these numbers
 
@@ -189,9 +206,11 @@ See `docs/research/results.md` for the analysis, including the combined
 short:
 
 - The cache of real text is not strongly low rank: `low` is poor everywhere.
-- JoLT never loses to rotated quantisation at equal bytes in reconstruction
-  error, and it fills the ratios the integer quantisers cannot reach.
+- At equal bytes (`jolt=int8`, `jolt=int4`, `jolt=int2` rows) JoLT has
+  lower or equal reconstruction error than every quantiser, and it fills the
+  ratios the integer quantisers cannot reach.
 - At a round ratio just above a quantiser's own rate, the quantiser can be
   more accurate. Example: JoLT at 4.01x against `int4` at 3.99x on layer 11.
-- Lower reconstruction error does not mean lower perplexity: at about 4x
-  relative to float16, `int4` beats JoLT on perplexity.
+- Lower reconstruction error does not mean lower perplexity: at equal memory
+  and about 4x relative to float16, `int4` beats JoLT on perplexity
+  (`perplexity.json`).

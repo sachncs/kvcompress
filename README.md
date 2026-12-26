@@ -29,10 +29,11 @@ heads, tokens, head dimension) as
 
 with the ranks and residual width chosen by a **rate-distortion allocator**
 that minimises predicted squared error under an exact byte budget. Rank
-`(0, 0)` (residual only, i.e. rotated quantisation) is one of the candidates,
-and after encoding JoLT checks its measured error against the best
-residual-only allocation at the same budget and keeps the better of the two.
-So at equal bytes JoLT is never worse than rotated quantisation.
+`(0, 0)` (residual only, i.e. plain quantisation, rotated or not, whichever
+measures better on that tensor) is one of the candidates. After encoding,
+JoLT checks its measured error against the best residual-only allocation at
+the same budget and keeps the better of the two. So at equal bytes JoLT's
+reconstruction error is never worse than plain per-channel quantisation.
 
 Allocation is **per layer, K and V jointly**. It is not a cross-layer
 allocation: every layer gets the same byte budget.
@@ -134,9 +135,11 @@ Error is the relative Frobenius error.
 |---|---|---:|---:|---:|
 | 0 | `jolt@4x` | 4.01x | 0.159 | 0.084 |
 | 0 | `int4` | 3.99x | 0.126 | 0.156 |
+| 0 | `jolt=int4` | 3.99x | 0.155 | 0.084 |
 | 0 | `low@4x` | 4.18x | 0.455 | 0.627 |
 | 11 | `jolt@4x` | 4.01x | 0.169 | 0.134 |
 | 11 | `int4` | 3.99x | 0.114 | 0.147 |
+| 11 | `jolt=int4` | 3.99x | 0.107 | 0.140 |
 | 11 | `low@4x` | 4.18x | 0.613 | 0.732 |
 
 WikiText-2 perplexity (4 chunks of 512 tokens; the second half of each chunk
@@ -146,24 +149,27 @@ models' float32 cache):
 | Ratio | Contender | GPT-2 small | TinyLlama 1.1B |
 |---|---|---:|---:|
 | 1x | uncompressed | 26.21 | 9.96 |
-| 4x | `int8` / `jolt` | **26.22** / 26.31 | 9.97 / **9.96** |
-| 8x | `int4` / `jolt` | **27.69** / 31.62 | **13.08** / 18.91 |
+| 4x | `int8` / `jolt` | **26.22** / 26.35 | 9.97 / **9.96** |
+| 8x | `int4` / `jolt` | **27.69** / 31.58 | **13.08** / 18.99 |
+| 16x | `int2` / `jolt` | 61.24 / **47.31** | **712.96** / 33999.61 |
+
+Each pair has equal memory: JoLT was given the quantiser's achieved ratio.
 
 What the numbers say:
 
 - On real, non-repetitive text the KV cache is **not strongly low-rank**: the
   plain low-rank baseline is poor at every ratio.
-- JoLT reaches ratios the integer quantisers cannot (3x, 6x, ...) and, by
-  construction, never loses to rotated quantisation at equal bytes *in
-  reconstruction error*.
-- **Reconstruction error is not model quality.** At 8x, `int4` beats JoLT on
-  perplexity on both models, even though their reconstruction errors are
-  similar. When a plain quantiser exists at your ratio, prefer it; use JoLT
-  for the ratios in between.
-- At a round ratio slightly *above* a quantiser's own rate JoLT can lose even
-  on reconstruction. On layer 11, JoLT at 4.01x has a combined error of 0.152
-  against 0.131 for `int4` at 3.99x: the residual widths are only
-  `{0, 2, 4, 8}` and the budget is per layer.
+- JoLT reaches ratios the integer quantisers cannot (3x, 6x, ...) and, at
+  equal memory, has lower or equal *reconstruction error* than every integer
+  quantiser on all six captured GPT-2 and TinyLlama layers.
+- **Reconstruction error is not model quality.** At 8x and equal memory,
+  `int4` beats JoLT on perplexity on both models, and at 16x JoLT wrecks
+  TinyLlama far worse than `int2`. When a plain quantiser exists at your
+  ratio, prefer it; use JoLT for the ratios in between.
+- Compare at equal memory: quantisers land just under round ratios (`int4`
+  is 3.99x), so JoLT at exactly 4x has slightly less memory. With that 1%
+  less, JoLT loses on layer 11 (0.152 against 0.131); with `int4`'s exact
+  bytes it wins (0.125).
 - JoLT compress takes roughly 0.1 to 0.2 s per layer on this CPU for
   `(12, 256, 64)` K and V; restore takes 1 to 2 ms.
 

@@ -8,8 +8,8 @@
     "platform": "macOS-26.7.6-arm64-arm-64bit",
     "cuda": null,
     "threads": 6,
-    "git_commit": "1857b1d6731fb15d91f304b2d9205e9c47743bb7",
-    "created": "2026-12-26T16:35:51+00:00",
+    "git_commit": "9eb36bb3139d67485b4027d559a65dbded623f57",
+    "created": "2026-12-26T18:30:47+00:00",
     "extra": {
       "benchmark": "reconstruction"
     }
@@ -47,7 +47,8 @@
       "jolt@8x",
       "flash@8x",
       "low@8x"
-    ]
+    ],
+    "matched": "jolt"
   },
   "results": [
     {
@@ -92,10 +93,30 @@
     },
     {
       "sample": "gpt2/layer0",
+      "label": "jolt=int8",
+      "method": "jolt",
+      "rel_err_k": 0.009154055204042418,
+      "rel_err_v": 0.009229603227003495,
+      "bytes_k": 196864,
+      "bytes_v": 196864,
+      "ratio_achieved": 1.9973992197659298
+    },
+    {
+      "sample": "gpt2/layer0",
       "label": "fp8",
       "method": "fp8",
       "rel_err_k": 0.026627037171808646,
       "rel_err_v": 0.026017284616022266,
+      "bytes_k": 196864,
+      "bytes_v": 196864,
+      "ratio_achieved": 1.9973992197659298
+    },
+    {
+      "sample": "gpt2/layer0",
+      "label": "jolt=fp8",
+      "method": "jolt",
+      "rel_err_k": 0.009154055204042418,
+      "rel_err_v": 0.009229603227003495,
       "bytes_k": 196864,
       "bytes_v": 196864,
       "ratio_achieved": 1.9973992197659298
@@ -112,6 +133,16 @@
     },
     {
       "sample": "gpt2/layer0",
+      "label": "jolt=int4",
+      "method": "jolt",
+      "rel_err_k": 0.15510274370366828,
+      "rel_err_v": 0.0842479094970229,
+      "bytes_k": 84228,
+      "bytes_v": 112788,
+      "ratio_achieved": 3.9917164088195882
+    },
+    {
+      "sample": "gpt2/layer0",
       "label": "int2",
       "method": "int2",
       "rel_err_k": 0.41676540001555823,
@@ -119,6 +150,16 @@
       "bytes_k": 49408,
       "bytes_v": 49408,
       "ratio_achieved": 7.958549222797927
+    },
+    {
+      "sample": "gpt2/layer0",
+      "label": "jolt=int2",
+      "method": "jolt",
+      "rel_err_k": 0.3341437687073441,
+      "rel_err_v": 0.2467071663840904,
+      "bytes_k": 30724,
+      "bytes_v": 67844,
+      "ratio_achieved": 7.978573167762357
     },
     {
       "sample": "gpt2/layer0",
@@ -232,10 +273,30 @@
     },
     {
       "sample": "gpt2/layer5",
+      "label": "jolt=int8",
+      "method": "jolt",
+      "rel_err_k": 0.008068189675904707,
+      "rel_err_v": 0.00969625294056642,
+      "bytes_k": 196864,
+      "bytes_v": 196864,
+      "ratio_achieved": 1.9973992197659298
+    },
+    {
+      "sample": "gpt2/layer5",
       "label": "fp8",
       "method": "fp8",
       "rel_err_k": 0.02661363453871344,
       "rel_err_v": 0.02652862457955441,
+      "bytes_k": 196864,
+      "bytes_v": 196864,
+      "ratio_achieved": 1.9973992197659298
+    },
+    {
+      "sample": "gpt2/layer5",
+      "label": "jolt=fp8",
+      "method": "jolt",
+      "rel_err_k": 0.008068189675904707,
+      "rel_err_v": 0.00969625294056642,
       "bytes_k": 196864,
       "bytes_v": 196864,
       "ratio_achieved": 1.9973992197659298
@@ -252,6 +313,16 @@
     },
     {
       "sample": "gpt2/layer5",
+      "label": "jolt=int4",
+      "method": "jolt",
+      "rel_err_k": 0.11041574145519588,
+      "rel_err_v": 0.12069185903651342,
+      "bytes_k": 98560,
+      "bytes_v": 98560,
+      "ratio_achieved": 3.9896103896103896
+    },
+    {
+      "sample": "gpt2/layer5",
       "label": "int2",
       "method": "int2",
       "rel_err_k": 0.4489232547541982,
@@ -259,6 +330,16 @@
       "bytes_k": 49408,
       "bytes_v": 49408,
       "ratio_achieved": 7.958549222797927
+    },
+    {
+      "sample": "gpt2/layer5",
+      "label": "jolt=int2",
+      "method": "jolt",
+      "rel_err_k": 0.3373451885995415,
+      "rel_err_v": 0.3077802185578315,
+      "bytes_k": 34820,
+      "bytes_v": 63748,
+      "ratio_achieved": 7.978573167762357
     },
     {
       "sample": "gpt2/layer5",
@@ -284,7 +365,7 @@
       "sample": "gpt2/layer5",
       "label": "flash@4x",
       "method": "flash",
-      "rel_err_k": 0.11669267688341657,
+      "rel_err_k": 0.11708096104830615,
       "rel_err_v": 0.12069185903651342,
       "bytes_k": 96516,
       "bytes_v": 98560,
@@ -372,10 +453,30 @@
     },
     {
       "sample": "gpt2/layer11",
+      "label": "jolt=int8",
+      "method": "jolt",
+      "rel_err_k": 0.008247558797460327,
+      "rel_err_v": 0.015245486796561535,
+      "bytes_k": 196864,
+      "bytes_v": 196864,
+      "ratio_achieved": 1.9973992197659298
+    },
+    {
+      "sample": "gpt2/layer11",
       "label": "fp8",
       "method": "fp8",
       "rel_err_k": 0.026657426753147875,
       "rel_err_v": 0.026341768833761908,
+      "bytes_k": 196864,
+      "bytes_v": 196864,
+      "ratio_achieved": 1.9973992197659298
+    },
+    {
+      "sample": "gpt2/layer11",
+      "label": "jolt=fp8",
+      "method": "jolt",
+      "rel_err_k": 0.008247558797460327,
+      "rel_err_v": 0.015245486796561535,
       "bytes_k": 196864,
       "bytes_v": 196864,
       "ratio_achieved": 1.9973992197659298
@@ -392,10 +493,30 @@
     },
     {
       "sample": "gpt2/layer11",
+      "label": "jolt=int4",
+      "method": "jolt",
+      "rel_err_k": 0.10737448703723323,
+      "rel_err_v": 0.14045664304624966,
+      "bytes_k": 98560,
+      "bytes_v": 98560,
+      "ratio_achieved": 3.9896103896103896
+    },
+    {
+      "sample": "gpt2/layer11",
       "label": "int2",
       "method": "int2",
       "rel_err_k": 0.36670516888609295,
       "rel_err_v": 0.3951518068407173,
+      "bytes_k": 49408,
+      "bytes_v": 49408,
+      "ratio_achieved": 7.958549222797927
+    },
+    {
+      "sample": "gpt2/layer11",
+      "label": "jolt=int2",
+      "method": "jolt",
+      "rel_err_k": 0.3472394385081027,
+      "rel_err_v": 0.37652126431565025,
       "bytes_k": 49408,
       "bytes_v": 49408,
       "ratio_achieved": 7.958549222797927
