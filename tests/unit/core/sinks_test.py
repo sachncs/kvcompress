@@ -38,9 +38,15 @@ class TestFind:
     def test_none_threshold_finds_nothing(self, pair: tuple[torch.Tensor, torch.Tensor]) -> None:
         assert Sinks.find(pair[1], None).count == 0
 
-    def test_never_flags_half_the_tokens(self) -> None:
-        value = torch.linspace(0.0, 1.0, 40).reshape(1, 40, 1).expand(2, 40, 3)
-        assert Sinks.find(value, 0.99).count < 20
+    def test_keeps_at_most_the_limit_smallest_first(self) -> None:
+        value = torch.ones(2, 100, 4)
+        value[1, 10:60] = torch.linspace(0.001, 0.05, 50).unsqueeze(-1)
+        assert Sinks.find(value, 0.2).index.tolist() == [10, 11]
+
+    def test_a_bimodal_head_cannot_claim_most_tokens(self) -> None:
+        value = torch.ones(4, 512, 8)
+        value[2, ::4] = 0.01
+        assert Sinks.find(value, 0.2).count == 11
 
     def test_zero_values_have_no_sinks(self) -> None:
         assert Sinks.find(torch.zeros(2, 8, 4), 0.2).count == 0

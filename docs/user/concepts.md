@@ -72,7 +72,8 @@ dominates the layer's output.
 
 Every compressor therefore stores these tokens exactly and compresses the
 rest. A token is a sink when its value norm in some head is below `sinks`
-(default `0.2`) times that head's median, so no queries are needed. The sink
+(default `0.2`) times that head's median, so no queries are needed; at most
+2% of a layer's tokens are kept, the smallest first. The sink
 rows count against the budget: `int4` lands a little below 4x, and JoLT,
 Flash and `low` spend the remaining bytes so the whole layer still meets the
 requested ratio. Pass `sinks=None` to compress them like any other token.

@@ -10,13 +10,16 @@ and 12.0 with them stored exactly (``docs/research/sinks.md``).
 
 Sinks are found from the values alone, so no queries are needed at encode
 time: a token is a sink when its value norm in some head is below
-``threshold`` times that head's median value norm.
+``threshold`` times that head's median value norm. Some heads have many small
+values (a bimodal norm distribution), so at most :attr:`Sinks.limit` of the
+tokens are kept, the smallest first; that bounds the bytes sinks can take.
 """
 
 from __future__ import annotations
 
 import dataclasses
 import logging
+import math
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, ClassVar
 
@@ -81,6 +84,8 @@ class Sinks:
 
     index: torch.Tensor = field(default_factory=lambda: torch.zeros(0, dtype=torch.long))
     prefix: ClassVar[str] = "sink_"
+    limit: ClassVar[float] = 0.02
+    """Largest fraction of a layer's tokens kept as sinks (rounded up)."""
 
     @classmethod
     def find(cls, value: torch.Tensor, threshold: float | None) -> Sinks:
@@ -92,15 +97,17 @@ class Sinks:
                 finds none.
 
         Returns:
-            The sinks; fewer than half the tokens, since the median token is
-            never below a fraction of itself.
+            The sinks: at most ``ceil(limit * T)`` tokens, those whose
+            smallest norm ratio across heads is lowest.
         """
         if threshold is None:
             return cls()
         norms = value.to(torch.float32).norm(dim=-1)
         median = norms.median(dim=-1, keepdim=True).values
-        flagged = (norms < threshold * median).any(dim=0)
-        index = flagged.nonzero().flatten()
+        ratio = torch.where(median > 0, norms / median, torch.inf)
+        score = ratio.min(dim=0).values
+        candidates = score.argsort()[: math.ceil(cls.limit * score.numel())]
+        index = candidates[score[candidates] < threshold].sort().values
         if index.numel():
             log.debug("sinks at tokens %s of %d", index.tolist(), int(value.shape[1]))
         return cls(index)
