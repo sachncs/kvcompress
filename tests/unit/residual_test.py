@@ -29,16 +29,30 @@ def test_roundtrip_zero_bits_is_zero(residual: torch.Tensor, bits: int) -> None:
     assert torch.allclose(decoded, torch.zeros_like(residual))
 
 
-@pytest.mark.parametrize("bits", [2, 4, 8])
-def test_roundtrip_residual(residual: torch.Tensor, bits: int) -> None:
-    payload = encode_residual(residual, bits=bits, seed=0)
-    decoded = decode_residual(payload)
+@pytest.mark.parametrize(("bits", "bound"), [(2, 0.95), (4, 0.2), (8, 0.02)])
+@pytest.mark.parametrize("distribution", ["gaussian", "rademacher"])
+def test_roundtrip_error_is_bounded_by_bit_width(
+    bits: int, bound: float, distribution: str
+) -> None:
+    """The codec must recover the residual to within uniform-quantisation error."""
+    torch.manual_seed(0)
+    residual = torch.randn(8, 64, 32)
+    decoded = decode_residual(
+        encode_residual(residual, bits=bits, seed=0, distribution=distribution)
+    )
+    relative_error = (torch.linalg.norm(residual - decoded) / torch.linalg.norm(residual)).item()
     assert decoded.shape == residual.shape
-    # Check that the decoded residual is in the right ballpark.
-    src_norm = torch.linalg.norm(residual).item()
-    rec_norm = torch.linalg.norm(decoded).item()
-    assert rec_norm > 0
-    assert rec_norm < src_norm * 2  # bounded; exact ratio depends on bits
+    assert relative_error < bound
+
+
+def test_roundtrip_error_decreases_with_bits() -> None:
+    torch.manual_seed(1)
+    residual = torch.randn(4, 32, 16)
+    errors = [
+        torch.linalg.norm(residual - decode_residual(encode_residual(residual, bits=b, seed=0)))
+        for b in (2, 4, 8)
+    ]
+    assert errors[0] > errors[1] > errors[2]
 
 
 def test_rademacher_distribution(residual: torch.Tensor) -> None:

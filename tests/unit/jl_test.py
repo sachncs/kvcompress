@@ -95,11 +95,33 @@ def test_cache_distribution_switch() -> None:
     assert not torch.allclose(p_g.matrix, p_r.matrix)
 
 
-def test_rademacher_entries() -> None:
-    p = rademacher_projection(16, 16, seed=0)
-    unique = torch.unique(p.matrix)
-    rounded = sorted(round(float(u), 4) for u in unique)
-    assert rounded == [-1.0, 1.0] or len(rounded) <= 2
+@pytest.mark.parametrize("distribution", ["gaussian", "rademacher", "sparse"])
+def test_square_projection_is_orthogonal(distribution: str) -> None:
+    p = CACHE.get_or_build(
+        64, 64, distribution=distribution, seed=3, device="cpu", dtype=torch.float32
+    )
+    identity = torch.eye(64)
+    assert torch.allclose(p.matrix @ p.matrix.t(), identity, atol=1e-5)
+    assert torch.allclose(p.matrix.t() @ p.matrix, identity, atol=1e-5)
+
+
+@pytest.mark.parametrize("distribution", ["gaussian", "rademacher", "sparse"])
+def test_square_projection_inverse_is_exact(distribution: str) -> None:
+    p = CACHE.get_or_build(
+        32, 32, distribution=distribution, seed=5, device="cpu", dtype=torch.float32
+    )
+    x = torch.randn(10, 7, 32)
+    assert torch.allclose(p.apply_inverse(p.apply(x)), x, atol=1e-5)
+
+
+def test_wide_projection_has_orthonormal_rows() -> None:
+    p = gaussian_projection(8, 16, seed=0)
+    assert torch.allclose(p.matrix @ p.matrix.t(), torch.eye(8), atol=1e-5)
+
+
+def test_tall_projection_has_orthonormal_columns() -> None:
+    p = gaussian_projection(16, 8, seed=0)
+    assert torch.allclose(p.matrix.t() @ p.matrix, torch.eye(8), atol=1e-5)
 
 
 def test_apply_shape_mismatch_raises() -> None:

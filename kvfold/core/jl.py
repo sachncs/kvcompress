@@ -1,20 +1,23 @@
-"""Johnson-Lindenstrauss random projections.
+"""Seeded random rotations for the JoLT residual codec.
 
-A :class:`Projector` maps a high-dimensional vector ``x`` (length
-``in_dim``) to a low-dimensional vector ``y = x @ matrix.T`` (length
-``out_dim``) where ``matrix`` is a random sign-or-Gaussian matrix. The
-:class:`Projector` ABC defines the contract; concrete strategies are
-:class:`Gaussian`, :class:`Rademacher`, and :class:`Sparse`.
+The residual codec rotates each feature vector before uniform quantisation so
+that the quantiser sees isotropic, near-Gaussian coordinates instead of a few
+outlier channels. Decoding must undo that rotation exactly, so every
+projection built here is *orthonormalised*:
 
-The approximate inverse ``x̂ = y @ matrix`` is *not* the true inverse
-of the projection — it is the cheap JL reconstruction the paper uses,
-with error bounded by the JL lemma.
+* square projections (``out_dim == in_dim``) are orthogonal, so
+  ``x @ P.T @ P == x`` up to floating-point error;
+* wide projections (``out_dim < in_dim``) have orthonormal rows, so
+  :meth:`Projection.apply_inverse` is the Moore-Penrose pseudo-inverse;
+* tall projections (``out_dim > in_dim``) have orthonormal columns.
 
-Caching
--------
-:class:`ProjectionCache` memoises projections by
-``(out_dim, in_dim, distribution, seed, device, dtype)`` so repeated
-calls with the same shape + seed reuse the matrix.
+Earlier revisions inverted an unnormalised Gaussian matrix with its
+transpose. ``PᵀP`` is then ``I`` plus O(1) noise, which capped the residual
+round-trip error near 1.0 regardless of bit-width.
+
+Each :class:`Projector` subclass only decides how raw entries are sampled; the
+base class owns seeding and orthonormalisation. :class:`ProjectionCache`
+memoises matrices by shape, distribution, seed, device and dtype.
 """
 
 from __future__ import annotations
@@ -23,7 +26,7 @@ import logging
 import threading
 from abc import ABC, abstractmethod
 from dataclasses import dataclass
-from typing import Literal
+from typing import ClassVar, Literal
 
 import torch
 
@@ -47,13 +50,13 @@ log = logging.getLogger(__name__)
 Distribution = Literal["gaussian", "rademacher", "sparse"]
 
 
-@dataclass
+@dataclass(frozen=True)
 class Projection:
-    """A random projection matrix and its metadata.
+    """An orthonormalised random projection and the recipe that built it.
 
     Attributes:
         matrix: the ``(out_dim, in_dim)`` projection matrix.
-        distribution: name of the strategy used.
+        distribution: name of the sampling strategy.
         seed: seed used to construct the matrix.
     """
 
@@ -74,7 +77,14 @@ class Projection:
     def apply(self, x: torch.Tensor) -> torch.Tensor:
         """Project ``x`` to ``y = x @ matrix.T``.
 
-        ``x`` must have shape ``(..., in_dim)``.
+        Args:
+            x: tensor of shape ``(..., in_dim)``.
+
+        Returns:
+            Tensor of shape ``(..., out_dim)``.
+
+        Raises:
+            ShapeError: if the trailing dimension does not match ``in_dim``.
         """
         if x.shape[-1] != self.matrix.shape[1]:
             raise ShapeError(
@@ -83,21 +93,26 @@ class Projection:
             )
         return x @ self.matrix.t()
 
-    def apply_inverse(self, x: torch.Tensor) -> torch.Tensor:
-        """Cheap JL inverse ``x̂ = x @ matrix``.
+    def apply_inverse(self, y: torch.Tensor) -> torch.Tensor:
+        """Invert :meth:`apply`: ``x̂ = y @ matrix``.
 
-        This is *not* the true matrix inverse; it is the paper's
-        approximation, with error bounded by the JL lemma.
+        Exact for square projections because ``matrix`` is orthogonal; the
+        least-squares pseudo-inverse for wide projections.
+
+        Args:
+            y: tensor of shape ``(..., out_dim)``.
+
+        Returns:
+            Tensor of shape ``(..., in_dim)``.
         """
-        return x @ self.matrix
+        return y @ self.matrix
 
 
 class Projector(ABC):
-    """Strategy for constructing a random projection matrix."""
+    """Builds seeded, orthonormalised projections; subclasses choose the entry law."""
 
-    distribution: Distribution
+    distribution: ClassVar[Distribution]
 
-    @abstractmethod
     def build(
         self,
         out_dim: int,
@@ -107,103 +122,128 @@ class Projector(ABC):
         device: torch.device | str,
         dtype: torch.dtype,
     ) -> Projection:
-        """Build a projection matrix for the requested dimensions."""
-        raise NotImplementedError
+        """Build one deterministic orthonormalised projection.
+
+        Args:
+            out_dim: number of output coordinates.
+            in_dim: number of input coordinates.
+            seed: generator seed; the same seed always yields the same matrix.
+            device: device for the returned matrix.
+            dtype: dtype for the returned matrix.
+
+        Returns:
+            A :class:`Projection` whose rows (or columns, if tall) are orthonormal.
+        """
+        generator = torch.Generator(device="cpu")
+        generator.manual_seed(int(seed))
+        raw = self.sample(int(out_dim), int(in_dim), generator)
+        matrix = self.orthonormalise(raw)
+        log.debug(
+            "built %s projection out_dim=%d in_dim=%d seed=%d",
+            self.distribution,
+            out_dim,
+            in_dim,
+            seed,
+        )
+        return Projection(
+            matrix=matrix.to(device=device, dtype=dtype),
+            distribution=self.distribution,
+            seed=int(seed),
+        )
+
+    @abstractmethod
+    def sample(self, out_dim: int, in_dim: int, generator: torch.Generator) -> torch.Tensor:
+        """Draw the raw ``(out_dim, in_dim)`` float32 matrix before orthonormalisation."""
+
+    @staticmethod
+    def orthonormalise(raw: torch.Tensor) -> torch.Tensor:
+        """Return the orthonormal factor of ``raw`` with a deterministic sign convention.
+
+        Uses a reduced QR of the taller orientation and flips column signs so
+        the diagonal of ``R`` is positive, which makes the result a unique
+        function of ``raw`` (and therefore of the seed).
+        """
+        out_dim, in_dim = raw.shape
+        tall = out_dim >= in_dim
+        basis = raw if tall else raw.t()
+        factorisation = torch.linalg.qr(basis.to(torch.float64), mode="reduced")
+        q: torch.Tensor = factorisation.Q
+        signs = torch.sign(torch.diagonal(factorisation.R))
+        signs[signs == 0] = 1.0
+        q = q * signs
+        oriented = q if tall else q.t()
+        return oriented.to(torch.float32).contiguous()
 
 
 class Gaussian(Projector):
-    """Gaussian JL projection; entries drawn from ``N(0, 1/in_dim)``."""
+    """Rotation sampled from i.i.d. ``N(0, 1)`` entries (Haar-distributed when square)."""
 
-    distribution: Distribution = "gaussian"
+    distribution: ClassVar[Distribution] = "gaussian"
 
-    def build(
-        self,
-        out_dim: int,
-        in_dim: int,
-        *,
-        seed: int,
-        device: torch.device | str,
-        dtype: torch.dtype,
-    ) -> Projection:
-        """Build one deterministic projection for the requested dimensions."""
-        gen = torch.Generator(device="cpu")
-        gen.manual_seed(int(seed))
-        matrix = torch.randn(int(out_dim), int(in_dim), generator=gen, dtype=torch.float32) / (
-            in_dim**0.5
-        )
-        return Projection(
-            matrix=matrix.to(device=device, dtype=dtype), distribution="gaussian", seed=int(seed)
-        )
+    def sample(self, out_dim: int, in_dim: int, generator: torch.Generator) -> torch.Tensor:
+        """Draw i.i.d. standard normal entries."""
+        return torch.randn(out_dim, in_dim, generator=generator, dtype=torch.float32)
 
 
 class Rademacher(Projector):
-    """Rademacher JL projection; entries are independent ±1."""
+    """Rotation sampled from i.i.d. ``±1`` entries."""
 
-    distribution: Distribution = "rademacher"
+    distribution: ClassVar[Distribution] = "rademacher"
 
-    def build(
-        self,
-        out_dim: int,
-        in_dim: int,
-        *,
-        seed: int,
-        device: torch.device | str,
-        dtype: torch.dtype,
-    ) -> Projection:
-        """Build one deterministic Rademacher projection."""
-        gen = torch.Generator(device="cpu")
-        gen.manual_seed(int(seed))
-        sign_matrix = (torch.randint(0, 2, (int(out_dim), int(in_dim)), generator=gen) * 2 - 1).to(
-            torch.float32
-        )
-        scale = 1.0 / (in_dim**0.5)
-        matrix = sign_matrix * scale
-        return Projection(
-            matrix=matrix.to(device=device, dtype=dtype), distribution="rademacher", seed=int(seed)
-        )
+    def sample(self, out_dim: int, in_dim: int, generator: torch.Generator) -> torch.Tensor:
+        """Draw i.i.d. Rademacher signs."""
+        signs = torch.randint(0, 2, (out_dim, in_dim), generator=generator) * 2 - 1
+        return signs.to(torch.float32)
 
 
 class Sparse(Projector):
-    """Sparse JL projection; each column has ``sparsity`` non-zero Rademacher entries."""
+    """Rotation sampled from a sparse sign matrix (``sparsity`` non-zeros per column).
 
-    distribution: Distribution = "sparse"
+    Orthonormalisation densifies the matrix, so sparsity only changes the
+    sampling law, not the storage or apply cost.
+    """
+
+    distribution: ClassVar[Distribution] = "sparse"
 
     def __init__(self, sparsity: float = 0.1) -> None:
+        """Create a sparse sampler.
+
+        Args:
+            sparsity: fraction of non-zero entries per column, in ``(0, 1]``.
+
+        Raises:
+            ValueError: if ``sparsity`` is outside ``(0, 1]``.
+        """
         if not 0 < sparsity <= 1:
             raise ValueError(f"sparsity must be in (0, 1]; got {sparsity}")
         self.sparsity = float(sparsity)
 
-    def build(
-        self,
-        out_dim: int,
-        in_dim: int,
-        *,
-        seed: int,
-        device: torch.device | str,
-        dtype: torch.dtype,
-    ) -> Projection:
-        """Build one deterministic sparse projection."""
-        gen = torch.Generator(device="cpu")
-        gen.manual_seed(int(seed))
-        matrix = torch.zeros(int(out_dim), int(in_dim), dtype=torch.float32)
-        n_per_col = max(1, round(self.sparsity * in_dim))
-        scale = (1.0 / (n_per_col**0.5)) / (in_dim**0.5) ** 0  # JL Achlioptas factor
-        for col in range(int(in_dim)):
-            rows = torch.randperm(int(out_dim), generator=gen)[:n_per_col]
-            signs = (torch.randint(0, 2, (n_per_col,), generator=gen) * 2 - 1).to(torch.float32)
-            matrix[rows, col] = signs
-        matrix = matrix * scale
-        return Projection(
-            matrix=matrix.to(device=device, dtype=dtype), distribution="sparse", seed=int(seed)
-        )
+    def sample(self, out_dim: int, in_dim: int, generator: torch.Generator) -> torch.Tensor:
+        """Draw a sparse sign matrix with a guaranteed non-zero per column."""
+        matrix = torch.zeros(out_dim, in_dim, dtype=torch.float32)
+        per_column = max(1, round(self.sparsity * out_dim))
+        for column in range(in_dim):
+            rows = torch.randperm(out_dim, generator=generator)[:per_column]
+            signs = (torch.randint(0, 2, (per_column,), generator=generator) * 2 - 1).to(
+                torch.float32
+            )
+            matrix[rows, column] = signs
+        return matrix
 
 
 class ProjectionCache:
-    """Memoise :class:`Projection` matrices by (shape, distribution, seed, device, dtype)."""
+    """Thread-safe memo of :class:`Projection` objects keyed by their full recipe."""
+
+    projectors: ClassVar[dict[Distribution, type[Projector]]] = {
+        "gaussian": Gaussian,
+        "rademacher": Rademacher,
+        "sparse": Sparse,
+    }
 
     def __init__(self) -> None:
-        self._cache: dict[tuple[int, int, str, int, str, torch.dtype], Projection] = {}
-        self._lock = threading.Lock()
+        """Create an empty cache."""
+        self.entries: dict[tuple[int, int, str, int, str, torch.dtype], Projection] = {}
+        self.lock = threading.Lock()
 
     def get_or_build(
         self,
@@ -216,46 +256,48 @@ class ProjectionCache:
         dtype: torch.dtype,
         projector: Projector | None = None,
     ) -> Projection:
-        """Return a cached projection or construct and cache one."""
+        """Return a cached projection or construct and cache one.
+
+        Args:
+            out_dim: number of output coordinates.
+            in_dim: number of input coordinates.
+            distribution: sampling law name.
+            seed: generator seed.
+            device: device for the matrix.
+            dtype: dtype for the matrix.
+            projector: optional explicit projector (e.g. a :class:`Sparse`
+                with custom sparsity); defaults to the class for ``distribution``.
+
+        Returns:
+            The cached or newly built :class:`Projection`.
+
+        Raises:
+            ValueError: if ``distribution`` is unknown and no projector is given.
+        """
         device_key = str(torch.device(device))
         key = (int(out_dim), int(in_dim), distribution, int(seed), device_key, dtype)
-        with self._lock:
-            existing = self._cache.get(key)
+        with self.lock:
+            existing = self.entries.get(key)
             if existing is not None:
                 return existing
             if projector is None:
-                if distribution == "gaussian":
-                    projector = Gaussian()
-                elif distribution == "rademacher":
-                    projector = Rademacher()
-                elif distribution == "sparse":
-                    projector = Sparse()
-                else:
+                projector_type = self.projectors.get(distribution)
+                if projector_type is None:
                     raise ValueError(f"unknown distribution {distribution!r}")
+                projector = projector_type()
             projection = projector.build(out_dim, in_dim, seed=seed, device=device, dtype=dtype)
-            self._cache[key] = projection
+            self.entries[key] = projection
             return projection
 
     def info(self) -> dict[str, int]:
         """Return the number of cached projections."""
-        return {"size": len(self._cache), "max_size": len(self._cache)}
+        return {"size": len(self.entries)}
 
     def clear(self) -> None:
         """Remove all cached projection matrices."""
-        with self._lock:
-            self._cache.clear()
+        with self.lock:
+            self.entries.clear()
 
 
 CACHE: ProjectionCache = ProjectionCache()
-
-
-__all__ = [
-    "CACHE",
-    "Distribution",
-    "Gaussian",
-    "Projection",
-    "ProjectionCache",
-    "Projector",
-    "Rademacher",
-    "Sparse",
-]
+"""Process-wide projection cache shared by the residual codec."""
