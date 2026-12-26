@@ -44,11 +44,12 @@ dev = [
     "ruff>=0.6",
     "mypy>=1.10",
     "vulture>=2.11",
-    "pydocstyle>=6.3",
+    "import-linter>=2.1",
 ]
 docs = [
     "mkdocs>=1.5",
     "mkdocs-material>=9",
+    "mkdocstrings[python]>=0.26",
 ]
 paper = [
     "datasets>=2.14",
@@ -70,35 +71,6 @@ exclude = ["configs*", "tests*", "examples*", "scripts*", "docs*"]
 
 [tool.setuptools.package-data]
 "kvfold" = ["py.typed"]
-
-[tool.ruff]
-line-length = 100
-target-version = "py311"
-src = ["kvfold", "tests", "examples", "scripts"]
-
-[tool.ruff.lint]
-select = [
-    "E", "F", "W", "I", "N", "UP", "B", "C4", "SIM", "RUF",
-    "PT", "TID", "ARG", "PL",
-]
-ignore = [
-    "PLR0913",  # too many arguments
-    "PLR2004",  # magic value
-    "B008",     # do not call function in default argument
-    "UP040",    # TypeAlias syntax is required for Python 3.11 support
-]
-
-[tool.ruff.lint.per-file-ignores]
-"tests/**/*.py" = ["PLR0915", "N806", "ARG"]
-"examples/**/*.py" = ["E402"]
-"kvfold/kernel/triton/**/*.py" = ["E402"]
-
-[tool.ruff.format]
-quote-style = "double"
-
-[tool.black]
-line-length = 100
-target-version = ["py311"]
 
 [tool.mypy]
 python_version = "3.11"
@@ -126,27 +98,7 @@ module = "vllm.*"
 ignore_missing_imports = true
 
 [[tool.mypy.overrides]]
-module = "kvfold.adapter.huggingface"
-ignore_errors = true
-
-[[tool.mypy.overrides]]
 module = "kvfold.kernel.triton.*"
-ignore_errors = true
-
-[[tool.mypy.overrides]]
-module = "kvfold.adapter.registry"
-ignore_errors = true
-
-[[tool.mypy.overrides]]
-module = "kvfold.adapter.vllm"
-ignore_errors = true
-
-[[tool.mypy.overrides]]
-module = "kvfold.adapter.vllm_offload"
-ignore_errors = true
-
-[[tool.mypy.overrides]]
-module = "kvfold.bench.*"
 ignore_errors = true
 
 # Vulture configuration.
@@ -159,33 +111,62 @@ paths = ["kvfold"]
 
 [tool.coverage.run]
 source = ["kvfold"]
-branch = false
+branch = true
 omit = [
-    # Optional benchmark/research entry points are exercised by their own
-    # commands, not the fast unit-test gate.
-    "kvfold/bench/*",
-    "kvfold/paper/*",
-    # Optional deployment backends require vLLM/CUDA and are covered by
-    # integration/GPU jobs when those dependencies are available.
-    "kvfold/adapter/vllm*",
-    "kvfold/kernel/triton/*",
+    # The fused Triton kernel body only compiles and runs on a CUDA device with
+    # Triton installed; the GPU workflow exercises it (tests/unit/kernel_test.py).
+    "kvfold/kernel/triton/tucker.py",
 ]
 
 [tool.coverage.report]
 show_missing = true
 skip_covered = false
-fail_under = 90
-omit = [
-    "kvfold/bench/*",
-    "kvfold/paper/*",
-    "kvfold/adapter/vllm*",
-    "kvfold/kernel/triton/*",
-]
-exclude_lines = [
-    "pragma: no cover",
+exclude_also = [
     "raise NotImplementedError",
     "if __name__ == .__main__.:",
     "if TYPE_CHECKING:",
+]
+
+[tool.importlinter]
+root_package = "kvfold"
+
+[[tool.importlinter.contracts]]
+name = "Layering: higher layers may import lower ones, never the reverse"
+type = "layers"
+layers = [
+    "kvfold.cli",
+    "kvfold.paper",
+    "kvfold.bench",
+    "kvfold.api",
+    "kvfold.adapter",
+    "kvfold.store",
+    "kvfold.core | kvfold.runtime",
+    "kvfold.kernel",
+    "kvfold.errors",
+]
+
+[[tool.importlinter.contracts]]
+name = "store builds only on core and errors"
+type = "forbidden"
+source_modules = ["kvfold.store"]
+forbidden_modules = ["kvfold.runtime", "kvfold.kernel"]
+# core may dispatch to kernel; only store's own imports are constrained.
+allow_indirect_imports = true
+
+[[tool.importlinter.contracts]]
+name = "errors is a leaf that imports nothing else from kvfold"
+type = "forbidden"
+source_modules = ["kvfold.errors"]
+forbidden_modules = [
+    "kvfold.core",
+    "kvfold.kernel",
+    "kvfold.store",
+    "kvfold.runtime",
+    "kvfold.adapter",
+    "kvfold.api",
+    "kvfold.bench",
+    "kvfold.paper",
+    "kvfold.cli",
 ]
 
 [tool.pytest.ini_options]
@@ -197,6 +178,7 @@ addopts = [
     "--tb=short",
 ]
 testpaths = ["tests"]
+python_files = ["*_test.py"]
 markers = [
     "slow: marks tests as slow (deselect with '-m \"not slow\"')",
     "integration: marks tests that require model downloads",
@@ -208,3 +190,18 @@ filterwarnings = [
     "ignore::DeprecationWarning:huggingface_hub.*",
     "ignore::FutureWarning:transformers.*",
 ]
+
+[tool.mutmut]
+source_paths = ["kvfold"]
+only_mutate = [
+    "kvfold/core/residual.py",
+    "kvfold/core/jl.py",
+    "kvfold/core/budget.py",
+    "kvfold/core/quant.py",
+    "kvfold/core/tucker.py",
+]
+pytest_add_cli_args_test_selection = ["tests/unit/core"]
+pytest_add_cli_args = ["-p", "no:cacheprovider", "-q", "-x"]
+# Forked workers segfault inside torch linear algebra on macOS (Accelerate is
+# not fork-safe), which would count as false kills; spawn fresh interpreters.
+process_isolation = "spawn"

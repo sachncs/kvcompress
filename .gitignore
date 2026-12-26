@@ -67,3 +67,10 @@ site/node_modules/
 site/dist/
 site/.vite/
 site/.cache/
+# Local environment fingerprints and TypeScript incremental build state
+.venv-info
+*.tsbuildinfo
+
+# Mutation testing
+mutants/
+.mutmut-cache

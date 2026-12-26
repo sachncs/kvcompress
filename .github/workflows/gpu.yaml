@@ -40,4 +40,4 @@ jobs:
       - name: Run GPU parity and full GPU-marked tests
         run: |
           python -m pytest -m gpu -v
-          python -m pytest tests/unit/test_kernel_parity.py -m gpu -v
+          python -m pytest tests/unit/kernel_test.py -m gpu -v
