@@ -27,23 +27,51 @@ class CacheBackend(Protocol):
         layer: int,
         key: torch.Tensor,
         value: torch.Tensor,
-        *,
-        group_id: int = 0,
-        group_size: int = 1,
     ) -> None:
-        """Compress and store one layer's key/value tensors."""
+        """Compress and store one layer's key/value tensors.
+
+        Args:
+            layer: layer index; an existing entry is replaced.
+            key: keys, ``(m, T, dh)`` or ``(B, m, T, dh)``.
+            value: values with the same shape as ``key``.
+        """
 
     def retrieve(self, layer: int) -> tuple[torch.Tensor, torch.Tensor]:
-        """Reconstruct one layer's key/value tensors."""
+        """Reconstruct one layer's key/value tensors.
+
+        Args:
+            layer: layer index.
+
+        Returns:
+            ``(key, value)`` in the stored shape and dtype.
+
+        Raises:
+            CacheMissingLayerError: if ``layer`` is not stored.
+        """
 
     def payload(self, layer: int, kind: str) -> Payload:
-        """Return the raw payload of one ``(layer, kind)`` cell."""
+        """Return the raw payload of one cell.
+
+        Args:
+            layer: layer index.
+            kind: ``"key"`` or ``"value"``.
+
+        Returns:
+            The stored payload.
+
+        Raises:
+            CacheMissingLayerError: if ``layer`` is not stored.
+        """
 
     def clear(self) -> None:
         """Remove all stored layers."""
 
     def evict_layer(self, layer: int) -> None:
-        """Remove one layer; a no-op when absent."""
+        """Remove one layer; a no-op when absent.
+
+        Args:
+            layer: layer index.
+        """
 
     def memory_used(self) -> int:
         """Return logical compressed payload bytes."""
@@ -70,4 +98,11 @@ class CacheBackend(Protocol):
         """Return the number of stored layers."""
 
     def __contains__(self, layer: object) -> bool:
-        """Return whether a layer is stored."""
+        """Return whether a layer is stored.
+
+        Args:
+            layer: candidate layer index.
+
+        Returns:
+            ``True`` if ``layer`` is stored.
+        """

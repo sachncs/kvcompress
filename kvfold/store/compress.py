@@ -150,9 +150,6 @@ class Cache:
         layer: int,
         key: torch.Tensor,
         value: torch.Tensor,
-        *,
-        group_id: int = 0,
-        group_size: int = 1,
     ) -> None:
         """Compress and store the K/V pair for one layer.
 
@@ -164,8 +161,6 @@ class Cache:
             layer: Layer index.
             key: Tensor of shape ``(B, n_kv, T, dh)`` or ``(n_kv, T, dh)``.
             value: Tensor with the same shape as ``key``.
-            group_id: Layer-group index recorded in the metadata.
-            group_size: Number of layers per group recorded in the metadata.
 
         Raises:
             ValueError: If the K/V shapes are invalid.
@@ -173,12 +168,8 @@ class Cache:
         with self.lock:
             k, v = self.normalize(key, value)
             k_payload, v_payload = self.compressor.compress(k, v)
-            k_meta = LayerMeta.from_payload(
-                layer, "key", k_payload, group_id=group_id, group_size=group_size
-            )
-            v_meta = LayerMeta.from_payload(
-                layer, "value", v_payload, group_id=group_id, group_size=group_size
-            )
+            k_meta = LayerMeta.from_payload(layer, "key", k_payload)
+            v_meta = LayerMeta.from_payload(layer, "value", v_payload)
             entry = LayerEntry(layer=layer, key=k_payload, value=v_payload)
             self.entries[layer] = entry
             self.entries.move_to_end(layer)

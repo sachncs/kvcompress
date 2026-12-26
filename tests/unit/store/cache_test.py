@@ -127,14 +127,13 @@ def test_replacing_layer_does_not_duplicate_metadata(
     assert set(cache.metadata().index) == {(1, "key"), (1, "value")}
 
 
-def test_store_records_group_but_no_seed(
+def test_store_records_no_seed_or_group(
     comp: Compressor, kv: tuple[torch.Tensor, torch.Tensor]
 ) -> None:
     cache = Cache(compressor=comp)
-    cache.store(3, kv[0], kv[1], group_id=2, group_size=4)
-    entry = cache.metadata().layer(3)
-    assert (entry.group_id, entry.group_size) == (2, 4)
-    assert "seed" not in entry.to_dict()
+    cache.store(3, kv[0], kv[1])
+    record = cache.metadata().layer(3).to_dict()
+    assert {"seed", "group_id", "group_size"}.isdisjoint(record)
 
 
 def test_store_rejects_removed_parameters(
@@ -339,10 +338,10 @@ def test_pool_accepts_injected_backend(
 ) -> None:
     backend = Cache(compressor=comp)
     pool = Pool(compressor=comp, backend=backend)
-    pool.store(0, kv[0], kv[1], group_id=1, group_size=2)
+    pool.store(0, kv[0], kv[1])
     assert pool.cache is backend
     assert pool.live_layers == [0]
-    assert backend.metadata().layer(0).group_id == 1
+    assert backend.metadata().layer(0).layer == 0
 
 
 def test_pool_can_back_another_pool(

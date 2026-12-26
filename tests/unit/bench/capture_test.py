@@ -18,15 +18,18 @@ class FakeTokenizer:
 
 
 class FakeModel:
-    """Returns a legacy-tuple cache of 3 layers shaped (1, heads=2, T, 4)."""
+    """Returns a Transformers-style cache of 3 layers shaped (1, heads=2, T, 4)."""
 
     def __call__(self, input_ids: torch.Tensor, use_cache: bool) -> SimpleNamespace:
         length = input_ids.shape[1]
-        cache = tuple(
-            (torch.full((1, 2, length, 4), float(i)), torch.full((1, 2, length, 4), -float(i)))
+        layers = [
+            SimpleNamespace(
+                keys=torch.full((1, 2, length, 4), float(i)),
+                values=torch.full((1, 2, length, 4), -float(i)),
+            )
             for i in range(3)
-        )
-        return SimpleNamespace(past_key_values=cache)
+        ]
+        return SimpleNamespace(past_key_values=SimpleNamespace(layers=layers))
 
 
 def make_capture(**options: object) -> KvCapture:

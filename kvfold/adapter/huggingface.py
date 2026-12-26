@@ -13,7 +13,6 @@ attention operation, then the persistent cache is compressed immediately.
 
 from __future__ import annotations
 
-import contextlib
 import logging
 import threading
 import weakref
@@ -248,9 +247,8 @@ class HF(Adapter):
             return
         if self.cache_implementation_existed:
             config.cache_implementation = self.original_cache_implementation
-        else:
-            with contextlib.suppress(AttributeError):
-                delattr(config, "cache_implementation")
+        elif hasattr(config, "cache_implementation"):
+            delattr(config, "cache_implementation")
 
     # ------------------------------------------------------------------
     # Cache hook

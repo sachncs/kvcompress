@@ -28,8 +28,6 @@ def test_layer_meta_roundtrip() -> None:
         core_dtype="float16",
         bytes_original=65536,
         bytes_compressed=8192,
-        group_id=2,
-        group_size=3,
     )
     assert LayerMeta.from_dict(lc.to_dict()) == lc
 
@@ -62,14 +60,13 @@ def test_layer_meta_shape_and_ratio() -> None:
 def test_layer_meta_from_payload_jolt() -> None:
     compressor = Compressor.create("jolt", ratio=3.0)
     kp, _ = compressor.compress(torch.randn(2, 16, 8), torch.randn(2, 16, 8))
-    meta = LayerMeta.from_payload(1, "key", kp, group_id=1, group_size=2)
+    meta = LayerMeta.from_payload(1, "key", kp)
     assert meta.shape == (2, 16, 8)
     assert meta.r_token == kp.metadata["r_token"]
     assert meta.bits == kp.metadata["bits"]
     assert meta.core_dtype == kp.metadata["core_dtype"]
     assert meta.bytes_compressed == kp.bytes_compressed
     assert meta.bytes_original == kp.bytes_original
-    assert (meta.group_id, meta.group_size) == (1, 2)
 
 
 def test_layer_meta_from_payload_without_ranks() -> None:

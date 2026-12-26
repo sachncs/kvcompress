@@ -44,8 +44,6 @@ class LayerMeta:
         core_dtype: Dtype of the Tucker core, or ``None`` when not applicable.
         bytes_original: Size of the uncompressed tensor in bytes.
         bytes_compressed: Logical size of the compressed payload in bytes.
-        group_id: Layer-group index supplied by the caller.
-        group_size: Number of layers per group supplied by the caller.
     """
 
     layer: int
@@ -59,8 +57,6 @@ class LayerMeta:
     core_dtype: str | None = None
     bytes_original: int = 0
     bytes_compressed: int = 0
-    group_id: int = 0
-    group_size: int = 1
 
     @classmethod
     def from_payload(
@@ -68,9 +64,6 @@ class LayerMeta:
         layer: int,
         kind: str,
         payload: Payload,
-        *,
-        group_id: int = 0,
-        group_size: int = 1,
     ) -> LayerMeta:
         """Build the metadata record describing ``payload``.
 
@@ -79,8 +72,6 @@ class LayerMeta:
             kind: ``"key"`` or ``"value"``.
             payload: Payload produced by a compressor for a ``(m, T, dh)``
                 tensor.
-            group_id: Layer-group index.
-            group_size: Number of layers per group.
 
         Returns:
             The metadata record. Ranks, bits and core dtype are read from
@@ -101,8 +92,6 @@ class LayerMeta:
             core_dtype=None if core_dtype is None else str(core_dtype),
             bytes_original=payload.bytes_original,
             bytes_compressed=payload.bytes_compressed,
-            group_id=group_id,
-            group_size=group_size,
         )
 
     @property

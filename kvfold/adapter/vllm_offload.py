@@ -60,7 +60,7 @@ import time
 from importlib.metadata import PackageNotFoundError, version
 from typing import Any, ClassVar
 
-from kvfold.core.base import Compressor
+from kvfold.core.base import Compressor, Payload
 from kvfold.errors import VLLMAPIDriftError
 
 __all__ = ["EvictPool", "Offload", "OffloadSupport"]
@@ -327,8 +327,17 @@ class Offload:
             for kind in ("key", "value")
         }
 
-    def decompress_block(self, handle: int | list[Any]) -> Any:
-        """Reconstruct a vLLM block from compressed payloads."""
+    def decompress_block(self, handle: int | list[int] | dict[tuple[int, str], Payload]) -> Any:
+        """Reconstruct a vLLM block from compressed payloads.
+
+        Args:
+            handle: one layer index, a list of them, or the mapping that
+                :meth:`compress_block` returned.
+
+        Returns:
+            ``(key, value)`` for one layer, a list of those, or the stacked
+            block for a mapping.
+        """
         if isinstance(handle, dict):
             return self.decompress_from_dict(handle)
         if isinstance(handle, list):

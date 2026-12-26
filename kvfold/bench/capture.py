@@ -148,10 +148,8 @@ class KvCapture:
 
     @staticmethod
     def layer_pairs(cache: Any) -> list[tuple[torch.Tensor, torch.Tensor]]:
-        """Return ``(key, value)`` per layer from a Transformers cache or legacy tuple."""
-        if hasattr(cache, "layers"):
-            return [(layer.keys, layer.values) for layer in cache.layers]
-        return [(pair[0], pair[1]) for pair in cache]
+        """Return ``(key, value)`` per layer of a Transformers ``Cache``."""
+        return [(layer.keys, layer.values) for layer in cache.layers]
 
     def capture(self, prompt: str | None = None) -> KvSnapshot:
         """Run the model on ``prompt`` and return the selected layers' K/V.

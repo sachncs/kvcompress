@@ -325,10 +325,6 @@ class Compressor(abc.ABC):
         """Inverse of :meth:`compress`."""
         return self.decode(key_payload), self.decode(value_payload)
 
-    def estimate_size(self, payload: Payload) -> int:
-        """Return bytes occupied by ``payload``."""
-        return payload.bytes_compressed
-
     # ------------------------------------------------------------------
     # Helpers shared by subclasses
     # ------------------------------------------------------------------

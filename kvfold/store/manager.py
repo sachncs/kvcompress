@@ -68,9 +68,6 @@ class Pool:
         layer: int,
         key: torch.Tensor,
         value: torch.Tensor,
-        *,
-        group_id: int = 0,
-        group_size: int = 1,
     ) -> None:
         """Compress and store the K/V pair for one layer.
 
@@ -78,11 +75,9 @@ class Pool:
             layer: Layer index.
             key: Tensor of shape ``(B, n_kv, T, dh)`` or ``(n_kv, T, dh)``.
             value: Tensor with the same shape as ``key``.
-            group_id: Layer-group index recorded in the metadata.
-            group_size: Number of layers per group recorded in the metadata.
         """
         with self.lock:
-            self.cache.store(layer, key, value, group_id=group_id, group_size=group_size)
+            self.cache.store(layer, key, value)
             # The backend may have evicted an older layer, so re-derive.
             self.live_layers = list(self.cache.layers())
 

@@ -122,6 +122,10 @@ algorithm. Results produced by JoLT or Flash with 0.2 are not meaningful (see
   `kvfold.core.builtins`, `kvfold.core.rank`, `kvfold.runtime.pool`,
   `kvfold.bench.table2`, `kvfold.paper.table2`, the `Sparse` projector,
   `AllocatorRegistry` and the Tucker backend registry.
+- Dead API: `Compressor.estimate_size` (use `Payload.bytes_compressed`),
+  `LayerMeta.group_id` / `group_size` and the matching `store()` keywords,
+  `Meta.layer_groups` / `bits_allowed`, and legacy-tuple cache support in
+  `KvCapture`.
 - Scripts superseded by the CLI: `run_table2_reconstruction.py`,
   `run_memory_benchmark.py`, `run_speed_benchmark.py`,
   `run_table1_perplexity.py`, `validate_install.py`, `profile_model.py`,

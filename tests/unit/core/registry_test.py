@@ -14,7 +14,6 @@ from kvfold.core import (
     Compressor,
     Family,
     Flash,
-    Float8,
     Int4,
     Jolt,
     Low,
@@ -291,11 +290,6 @@ class TestHistory:
         used = Int4()
         used.compress(torch.ones(1, 2, 2), torch.ones(1, 2, 2))
         assert used == Int4()
-
-    def test_estimate_size(self, kv: tuple[torch.Tensor, torch.Tensor]) -> None:
-        compressor = Float8()
-        payload, _ = compressor.compress(*kv)
-        assert compressor.estimate_size(payload) == payload.bytes_compressed
 
 
 class TestStats:
