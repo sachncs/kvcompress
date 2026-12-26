@@ -128,7 +128,7 @@ class TestProjectionCache:
             8, 8, distribution="gaussian", seed=1, device=torch.device("cpu"), dtype=torch.float32
         )
         assert first is second
-        assert cache.info() == {"size": 1}
+        assert cache.info()["size"] == 1
 
     @pytest.mark.parametrize(
         "change",
@@ -153,7 +153,7 @@ class TestProjectionCache:
         base = cache.get_or_build(**recipe)  # type: ignore[arg-type]
         other = cache.get_or_build(**{**recipe, **change})  # type: ignore[arg-type]
         assert other is not base
-        assert cache.info() == {"size": 2}
+        assert cache.info()["size"] == 2
 
     def test_cached_matrix_matches_direct_build(self, cache: ProjectionCache) -> None:
         cached = cache.get_or_build(
@@ -184,12 +184,12 @@ class TestProjectionCache:
                 device="cpu",
                 dtype=torch.float32,
             )
-        assert cache.info() == {"size": 0}
+        assert cache.info()["size"] == 0
 
     def test_clear_empties_the_cache(self, cache: ProjectionCache) -> None:
         cache.get_or_build(4, 4, distribution="gaussian", seed=0, device="cpu", dtype=torch.float32)
         cache.clear()
-        assert cache.info() == {"size": 0}
+        assert cache.info()["size"] == 0
 
     def test_concurrent_builds_share_one_projection(self, cache: ProjectionCache) -> None:
         workers = 16
@@ -210,7 +210,7 @@ class TestProjectionCache:
             results = list(pool.map(build, range(workers)))
 
         assert all(result is results[0] for result in results)
-        assert cache.info() == {"size": 1}
+        assert cache.info()["size"] == 1
 
     def test_concurrent_distinct_keys_are_all_kept(self, cache: ProjectionCache) -> None:
         with ThreadPoolExecutor(max_workers=8) as pool:
@@ -227,8 +227,35 @@ class TestProjectionCache:
                     range(32),
                 )
             )
-        assert cache.info() == {"size": 32}
+        assert cache.info()["size"] == 32
         assert [result.seed for result in results] == list(range(32))
 
     def test_module_cache_is_a_projection_cache(self) -> None:
         assert isinstance(CACHE, ProjectionCache)
+
+
+class TestProjectionCacheBounds:
+    """The cache is a bounded LRU with accurate counters."""
+
+    def test_evicts_least_recently_used_beyond_capacity(self) -> None:
+        cache = ProjectionCache(capacity=2)
+        options = {"distribution": "gaussian", "device": "cpu", "dtype": torch.float32}
+        first = cache.get_or_build(4, 4, seed=1, **options)
+        cache.get_or_build(4, 4, seed=2, **options)
+        assert cache.get_or_build(4, 4, seed=1, **options) is first
+        cache.get_or_build(4, 4, seed=3, **options)
+        info = cache.info()
+        assert info["size"] == 2
+        assert (info["hits"], info["misses"]) == (1, 3)
+        assert info["bytes"] == 2 * 4 * 4 * 4
+        assert cache.get_or_build(4, 4, seed=1, **options) is first
+
+    def test_rejects_non_positive_capacity(self) -> None:
+        with pytest.raises(ValueError, match="capacity"):
+            ProjectionCache(capacity=0)
+
+    def test_clear_resets_counters(self) -> None:
+        cache = ProjectionCache()
+        cache.get_or_build(4, 4, distribution="gaussian", seed=0, device="cpu", dtype=torch.float32)
+        cache.clear()
+        assert cache.info() == {"size": 0, "capacity": 256, "hits": 0, "misses": 0, "bytes": 0}

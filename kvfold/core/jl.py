@@ -25,6 +25,7 @@ from __future__ import annotations
 import logging
 import threading
 from abc import ABC, abstractmethod
+from collections import OrderedDict
 from dataclasses import dataclass
 from typing import ClassVar, Literal
 
@@ -215,16 +216,38 @@ class Rademacher(Projector):
 
 
 class ProjectionCache:
-    """Thread-safe memo of :class:`Projection` objects keyed by their full recipe."""
+    """Thread-safe, bounded LRU memo of :class:`Projection` objects.
+
+    Keys are the full recipe ``(out_dim, in_dim, projector, seed, device,
+    dtype)``; the least recently used entry is evicted beyond ``capacity``.
+
+    Attributes:
+        capacity: maximum number of cached projections.
+        entries: cached projections, least recently used first.
+        hits: lookups served from the cache.
+        misses: lookups that built a projection.
+        lock: guards every field above.
+    """
 
     projectors: ClassVar[dict[Distribution, type[Projector]]] = {
         "gaussian": Gaussian,
         "rademacher": Rademacher,
     }
 
-    def __init__(self) -> None:
-        """Create an empty cache."""
-        self.entries: dict[tuple[int, int, str, int, str, torch.dtype], Projection] = {}
+    def __init__(self, capacity: int = 256) -> None:
+        """Create an empty cache holding at most ``capacity`` projections.
+
+        Raises:
+            ValueError: if ``capacity`` is not positive.
+        """
+        if capacity < 1:
+            raise ValueError(f"capacity must be >= 1; got {capacity}")
+        self.capacity = capacity
+        self.entries: OrderedDict[tuple[int, int, str, int, str, torch.dtype], Projection] = (
+            OrderedDict()
+        )
+        self.hits = 0
+        self.misses = 0
         self.lock = threading.Lock()
 
     def get_or_build(
@@ -256,29 +279,54 @@ class ProjectionCache:
         Raises:
             ValueError: if ``distribution`` is unknown and no projector is given.
         """
-        device_key = str(torch.device(device))
-        key = (int(out_dim), int(in_dim), distribution, int(seed), device_key, dtype)
+        if projector is None:
+            projector_type = self.projectors.get(distribution)
+            if projector_type is None:
+                raise ValueError(f"unknown distribution {distribution!r}")
+            projector = projector_type()
+        key = (
+            int(out_dim),
+            int(in_dim),
+            type(projector).__qualname__,
+            int(seed),
+            str(torch.device(device)),
+            dtype,
+        )
         with self.lock:
             existing = self.entries.get(key)
             if existing is not None:
+                self.entries.move_to_end(key)
+                self.hits += 1
                 return existing
-            if projector is None:
-                projector_type = self.projectors.get(distribution)
-                if projector_type is None:
-                    raise ValueError(f"unknown distribution {distribution!r}")
-                projector = projector_type()
+            self.misses += 1
             projection = projector.build(out_dim, in_dim, seed=seed, device=device, dtype=dtype)
             self.entries[key] = projection
+            if len(self.entries) > self.capacity:
+                evicted, _ = self.entries.popitem(last=False)
+                log.debug("projection cache evicted %s", evicted)
             return projection
 
     def info(self) -> dict[str, int]:
-        """Return the number of cached projections."""
-        return {"size": len(self.entries)}
+        """Size, capacity, hit/miss counts and bytes held."""
+        with self.lock:
+            return {
+                "size": len(self.entries),
+                "capacity": self.capacity,
+                "hits": self.hits,
+                "misses": self.misses,
+                "bytes": sum(
+                    entry.matrix.numel() * entry.matrix.element_size()
+                    for entry in self.entries.values()
+                ),
+            }
 
     def clear(self) -> None:
-        """Remove all cached projection matrices."""
+        """Remove all cached projections and reset the counters."""
         with self.lock:
             self.entries.clear()
+            self.hits = 0
+            self.misses = 0
+        log.info("projection cache cleared")
 
 
 CACHE: ProjectionCache = ProjectionCache()
