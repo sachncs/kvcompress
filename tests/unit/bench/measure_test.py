@@ -65,6 +65,25 @@ def test_reconstruction_on_real_gpt2_kv() -> None:
     assert results[0].rel_err_k < 0.05
 
 
+def test_fixed_rate_contenders_get_a_matched_byte_jolt_rerun() -> None:
+    samples = KvSample.load(FIXTURE)[:1]
+    bench = ReconstructionBenchmark.standard(samples, methods=("pass", "int4", "flash"))
+    by_label = {r.label: r for r in bench.run()}
+    # Lossless and rate-controlled contenders are not matched.
+    assert {"jolt=pass", "jolt=flash@2x"}.isdisjoint(by_label)
+    matched, baseline = by_label["jolt=int4"], by_label["int4"]
+    assert matched.method == "jolt"
+    assert matched.ratio_achieved >= baseline.ratio_achieved * 0.999
+    combined = [(row.rel_err_k**2 + row.rel_err_v**2) / 2 for row in (matched, baseline)]
+    assert combined[0] <= combined[1]
+    assert bench.parameters()["matched"] == "jolt"
+
+
+def test_matched_reruns_can_be_disabled(sample: KvSample) -> None:
+    bench = ReconstructionBenchmark.standard([sample], methods=("int4",), matched=None)
+    assert [r.label for r in bench.run()] == ["int4"]
+
+
 def test_relative_error_of_zero_tensor() -> None:
     import torch
 
