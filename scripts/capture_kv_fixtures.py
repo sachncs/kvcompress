@@ -1,4 +1,4 @@
-"""Regenerate the captured K/V fixtures in ``tests/fixtures/kv/`` from cached models.
+r"""Regenerate the captured K/V fixtures in ``tests/fixtures/kv/`` from cached models.
 
 ``gpt2.safetensors`` (layers 0, 5, 11) and ``tinyllama.safetensors``
 (TinyLlama 1.1B Chat v1.0, layers 0, 10, 21), 256 tokens each, with JSON
@@ -7,7 +7,8 @@ Face cache.
 
 Usage::
 
-    HF_HUB_OFFLINE=1 uv run --frozen --with sentencepiece --with protobuf python scripts/capture_kv_fixtures.py
+    HF_HUB_OFFLINE=1 uv run --frozen --with sentencepiece --with protobuf \
+        python scripts/capture_kv_fixtures.py
 """
 
 from pathlib import Path
