@@ -21,6 +21,7 @@ from kvfold.core.budget import (
     RankGrid,
     Spectrum,
 )
+from kvfold.core.quant import IntQuantizer
 from kvfold.core.tucker import ModeUnfolding
 from kvfold.errors import AllocatorInvalidTargetError, AllocatorNoFeasibleError
 
@@ -121,6 +122,10 @@ class TestSpectrum:
         spectrum = Spectrum.uniform(4, 2)
         assert spectrum.token_tail.tolist() == [1.0, 0.75, 0.5, 0.25, 0.0]
         assert spectrum.feature_tail.tolist() == [1.0, 0.5, 0.0]
+        # Tails are float64 like those of measured spectra, so ``1/T`` steps
+        # are not rounded to float32.
+        assert spectrum.token_tail.dtype == torch.float64
+        assert spectrum.feature_tail.dtype == torch.float64
 
     def test_truncation_error_bounds(self, tensor: torch.Tensor) -> None:
         spectrum = Spectrum.from_tensor(tensor)
@@ -154,6 +159,19 @@ class TestQuantisationNoise:
         first = QuantisationNoise.calibrate((8, 2, 2))
         assert QuantisationNoise.calibrate((2, 8)) is first
         assert QuantisationNoise.calibrate((2, 8), symmetric=False) is not first
+
+    def test_calibration_is_independent_of_global_rng(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setattr(QuantisationNoise, "memo", {})
+        torch.manual_seed(1)
+        first = QuantisationNoise.calibrate((2, 4)).relative_mse
+        monkeypatch.setattr(QuantisationNoise, "memo", {})
+        torch.manual_seed(2)
+        before = torch.get_rng_state()
+        second = QuantisationNoise.calibrate((2, 4)).relative_mse
+        assert second == first
+        assert torch.equal(torch.get_rng_state(), before)
 
     def test_lookup_is_vectorised(self, noise: QuantisationNoise) -> None:
         bits = torch.tensor([[8, 0], [2, 4]])
@@ -329,13 +347,6 @@ class TestCandidateGrid:
         # With near-zero noise the 2-bit residual dominates every wider one.
         assert grid.bits.tolist() == [2]
 
-    def test_distortion_scales_error_by_energy(
-        self, cost: CostModel, noise: QuantisationNoise
-    ) -> None:
-        grid = CandidateGrid.build(Cell(shape=(2, 16, 8), energy=4.0), cost, noise, RankGrid())
-        assert torch.equal(grid.distortion, grid.error * 4.0)
-        assert grid.pick(0).energy == 4.0
-
     def test_frontier_drops_dominated_and_tied_candidates(self) -> None:
         cost = torch.tensor([10, 5, 5, 20, 30])
         error = torch.tensor([0.5, 0.6, 0.4, 0.45, 0.1], dtype=torch.float64)
@@ -357,11 +368,11 @@ class TestCandidateGrid:
 
 class TestPlan:
     def test_properties(self) -> None:
-        picks = [Pick(1, 1, 0, 30, 0.5, energy=1.0), Pick(2, 2, 2, 70, 0.25, energy=3.0)]
+        picks = [Pick(1, 1, 0, 30, 0.5), Pick(2, 2, 2, 70, 0.25)]
         plan = Plan(allocations=picks, total_bytes=100, original_bytes=400)
         assert plan.achieved_ratio == 4.0
-        # Energy-weighted mean: (0.5 * 1 + 0.25 * 3) / 4.
-        assert plan.predicted_error == pytest.approx(0.3125)
+        # Every cell counts equally: (0.5 + 0.25) / 2.
+        assert plan.predicted_error == pytest.approx(0.375)
         assert list(plan) == picks
         assert len(plan) == 2
 
@@ -438,25 +449,15 @@ class TestAllocator:
         assert bisect.predicted_error <= greedy.predicted_error * (1 + 1e-9)
 
     @pytest.mark.parametrize("kind", ALLOCATORS)
-    def test_louder_cell_gets_more_bytes(
+    def test_compressible_cell_frees_bytes_for_the_other(
         self, kind: type[Allocator], cost: CostModel, noise: QuantisationNoise
     ) -> None:
-        quiet, loud = (
-            Cell(shape=(2, 64, 32), spectrum=Spectrum.uniform(64, 32), energy=energy)
-            for energy in (1.0, 100.0)
-        )
-        plan = kind(4.0).optimize([quiet, loud], cost, noise)
-        quiet_pick, loud_pick = plan.allocations
-        assert loud_pick.cost_bytes > quiet_pick.cost_bytes
-        assert loud_pick.energy == pytest.approx(100 / 101)
-
-    @pytest.mark.parametrize("kind", ALLOCATORS)
-    def test_zero_energy_cells_are_weighted_equally(
-        self, kind: type[Allocator], cost: CostModel, noise: QuantisationNoise
-    ) -> None:
-        cells = [Cell(shape=(2, 64, 32), energy=0.0)] * 2
-        plan = kind(4.0).optimize(cells, cost, noise)
-        assert [pick.energy for pick in plan] == [0.5, 0.5]
+        # A rank-1 cell needs few bytes; the allocator should spend them elsewhere.
+        flat = Spectrum.from_tensor(torch.ones(2, 64, 32))
+        easy = Cell(shape=(2, 64, 32), spectrum=flat)
+        hard = Cell(shape=(2, 64, 32), spectrum=Spectrum.uniform(64, 32))
+        easy_pick, hard_pick = kind(4.0).optimize([easy, hard], cost, noise).allocations
+        assert hard_pick.cost_bytes > easy_pick.cost_bytes
 
     def test_empty_candidate_set_is_infeasible(
         self, cost: CostModel, noise: QuantisationNoise
@@ -464,6 +465,12 @@ class TestAllocator:
         allocator = Bisect(2.0, grid=RankGrid(factored=False))
         with pytest.raises(AllocatorNoFeasibleError):
             allocator.optimize([Cell(shape=(2, 64, 32), bits=(0,))], cost, noise)
+
+    def test_greedy_starts_from_every_cheapest_candidate(
+        self, cost: CostModel, noise: QuantisationNoise
+    ) -> None:
+        grids = [CandidateGrid.build(cell, cost, noise, RankGrid()) for cell in RandomCells.draw(2)]
+        assert Greedy(3.0).initial(grids, budget=0) == ([0] * len(grids), 0.0)
 
     def test_greedy_reports_zero_multiplier(
         self, cost: CostModel, noise: QuantisationNoise
@@ -484,3 +491,161 @@ class TestAllocator:
         grid = CandidateGrid.build(RandomCells.draw(1, count=1)[0], cost, noise, RankGrid())
         assert Bisect.minimisers([grid], 0.0) == [grid.cost.numel() - 1]
         assert Bisect.minimisers([grid], 1e12) == [0]
+
+
+class TestEdgeContracts:
+    """Boundary behaviour pinned down by mutation testing of the allocator."""
+
+    def test_tails_are_scale_invariant_and_float64(self, tensor: torch.Tensor) -> None:
+        reference = Spectrum.from_tensor(tensor)
+        tiny = Spectrum.from_tensor(tensor * 1e-3)
+        assert reference.token_tail.dtype == torch.float64
+        assert tiny.feature_tail.dtype == torch.float64
+        torch.testing.assert_close(tiny.token_tail, reference.token_tail)
+        torch.testing.assert_close(tiny.feature_tail, reference.feature_tail)
+
+    def test_empty_tail_is_float64_zeros(self) -> None:
+        tail = Spectrum.tail(torch.zeros(3, dtype=torch.float64), 3)
+        assert tail.dtype == torch.float64
+        assert tail.tolist() == [0.0] * 4
+
+    @pytest.mark.parametrize(
+        "options",
+        [
+            {},
+            {"symmetric": False},
+            {"per_channel": False},
+            {"per_channel": False, "group_size": 32},
+        ],
+    )
+    def test_calibration_measures_the_documented_sample(
+        self, monkeypatch: pytest.MonkeyPatch, options: dict[str, object]
+    ) -> None:
+        monkeypatch.setattr(QuantisationNoise, "memo", {})
+        noise = QuantisationNoise.calibrate((2, 4), **options)  # type: ignore[arg-type]
+        sample = torch.randn(4096, 128, generator=torch.Generator().manual_seed(0))
+        energy = float((sample * sample).sum())
+        for width in (2, 4):
+            quantizer = IntQuantizer(bits=width, **options)  # type: ignore[arg-type]
+            restored = quantizer.dequantize(quantizer.quantize(sample))
+            expected = float(((sample - restored) ** 2).sum()) / energy
+            assert noise.relative_mse[width] == pytest.approx(expected, rel=1e-12)
+
+    def test_relative_error_of_low_energy_source(self) -> None:
+        source = torch.tensor([0.3, 0.4])
+        table = QuantisationNoise.relative({4: (source, source * 0.9)})
+        assert table[4] == pytest.approx(0.01)
+
+    def test_factors_are_free_when_either_rank_is_zero(self, cost: CostModel) -> None:
+        bytes_ = cost.factors((2, 8, 4), torch.tensor([3, 0, 2]), torch.tensor([0, 3, 2]))
+        assert bytes_[:2].tolist() == [0, 0]
+        assert int(bytes_[2]) == (2 * 2 * 2 + 8 * 2 + 4 * 2) * 2 + CostModel.core_scale_bytes
+
+    def test_rank_grid_steps(self) -> None:
+        assert RankGrid(dense=2, growth=1.5).ranks(7) == [1, 2, 3, 5, 7]
+        assert RankGrid(dense=2, growth=1.0).ranks(5) == [1, 2, 3, 4, 5]
+        assert RankGrid(dense=4).ranks(4) == [1, 2, 3, 4]
+
+    def test_candidates_respect_partial_tucker_caps(
+        self, cost: CostModel, noise: QuantisationNoise
+    ) -> None:
+        # One head, so r_token <= r_feature; T = 3 caps r_feature at 3 as well.
+        cell = Cell(shape=(1, 3, 6), bits=(0, 2, 4, 8))
+        r_token, r_feature, bits = (
+            axis.flatten()
+            for axis in torch.meshgrid(
+                torch.arange(1, 4), torch.arange(1, 7), torch.tensor([0, 2, 4, 8]), indexing="ij"
+            )
+        )
+        valid = (r_feature <= 3) & (r_token <= r_feature)
+        everything = CandidateGrid.frontier(
+            torch.cat([torch.zeros(3, dtype=torch.int64), r_token[valid]]),
+            torch.cat([torch.zeros(3, dtype=torch.int64), r_feature[valid]]),
+            torch.cat([torch.tensor([2, 4, 8]), bits[valid]]),
+            torch.cat(
+                [
+                    torch.tensor([cost.residual(cell.shape, width) for width in (2, 4, 8)]),
+                    cost.factors(cell.shape, r_token[valid], r_feature[valid])
+                    + torch.tensor(
+                        [cost.residual(cell.shape, int(width)) for width in bits[valid]]
+                    ),
+                ]
+            ),
+            torch.cat(
+                [
+                    noise.of(torch.tensor([2, 4, 8])),
+                    Spectrum.uniform(3, 6).truncation_error(r_token[valid], r_feature[valid])
+                    * noise.of(bits[valid]),
+                ]
+            ),
+        )
+        grid = CandidateGrid.build(cell, cost, noise, RankGrid())
+        assert torch.equal(grid.cost, everything.cost)
+        assert torch.equal(grid.r_token, everything.r_token)
+        assert torch.equal(grid.r_feature, everything.r_feature)
+
+    def test_frontier_breaks_cost_ties_by_error(self) -> None:
+        ranks = torch.zeros(3, dtype=torch.int64)
+        grid = CandidateGrid.frontier(
+            ranks,
+            ranks,
+            torch.tensor([2, 4, 8]),
+            torch.tensor([10, 10, 20]),
+            torch.tensor([0.5, 0.25, 0.1]),
+        )
+        assert grid.bits.tolist() == [4, 8]
+
+    def test_invalid_target_reports_the_minimum(self) -> None:
+        with pytest.raises(AllocatorInvalidTargetError) as raised:
+            Bisect(0.5)
+        assert raised.value.minimum == 1.0
+
+    def test_infeasible_error_reports_the_best_achievable_ratio(
+        self, cost: CostModel, noise: QuantisationNoise
+    ) -> None:
+        cell = Cell(shape=(1, 4, 4))
+        cheapest = int(CandidateGrid.build(cell, cost, noise, RankGrid()).cost[0])
+        with pytest.raises(AllocatorNoFeasibleError) as raised:
+            Bisect(1000.0).optimize([cell], cost, noise)
+        assert raised.value.achieved_ratio == pytest.approx(cost.original(cell.shape) / cheapest)
+
+    def test_empty_candidate_error_reports_ratio_one(
+        self, cost: CostModel, noise: QuantisationNoise
+    ) -> None:
+        allocator = Bisect(2.0, grid=RankGrid(factored=False))
+        with pytest.raises(AllocatorNoFeasibleError) as raised:
+            allocator.optimize([Cell(shape=(2, 64, 32), bits=(0,))], cost, noise)
+        assert raised.value.achieved_ratio == 1.0
+
+    @pytest.mark.parametrize("kind", ALLOCATORS)
+    def test_budget_equal_to_the_cheapest_plan_is_feasible(
+        self, kind: type[Allocator], cost: CostModel, noise: QuantisationNoise
+    ) -> None:
+        cell = Cell(shape=(2, 64, 32))
+        cheapest = int(CandidateGrid.build(cell, cost, noise, RankGrid()).cost[0])
+        ratio = cost.original(cell.shape) / cheapest
+        plan = kind(ratio).optimize([cell], cost, noise)
+        assert plan.total_bytes == cheapest
+
+    def test_fill_reaches_the_best_affordable_candidate(
+        self, cost: CostModel, noise: QuantisationNoise
+    ) -> None:
+        grid = CandidateGrid.build(RandomCells.draw(5, count=1)[0], cost, noise, RankGrid())
+        for target in (3, grid.cost.numel() - 1):
+            budget = int(grid.cost[target])
+            assert Allocator.fill([grid], [0], budget) == [target]
+
+    def test_bisect_multiplier_is_tight(self, cost: CostModel, noise: QuantisationNoise) -> None:
+        cells = RandomCells.draw(4)
+        grids = [CandidateGrid.build(cell, cost, noise, RankGrid()) for cell in cells]
+        original = sum(cost.original(cell.shape) for cell in cells)
+        budget = original // 3
+        indices, multiplier = Bisect(3.0).initial(grids, budget)
+        assert indices == Bisect.minimisers(grids, multiplier)
+
+        def spend(chosen: list[int]) -> int:
+            return sum(int(grid.cost[i]) for grid, i in zip(grids, chosen, strict=True))
+
+        assert spend(indices) <= budget
+        # A slightly smaller multiplier buys more bytes than the budget allows.
+        assert spend(Bisect.minimisers(grids, multiplier * 0.99)) > budget

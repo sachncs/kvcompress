@@ -33,7 +33,8 @@ class Outcome:
 
     Attributes:
         ratio: ``Σ bytes_original / Σ bytes_compressed`` over K and V.
-        error: relative Frobenius error over K and V together.
+        error: root mean of the K and V squared relative errors, the
+            quantity JoLT's allocator minimises (each tensor counts equally).
     """
 
     ratio: float
@@ -46,11 +47,11 @@ class Outcome:
         key_hat, value_hat = compressor.restore(key_payload, value_payload)
         original = key_payload.bytes_original + value_payload.bytes_original
         compressed = key_payload.bytes_compressed + value_payload.bytes_compressed
-        residual = (key.double() - key_hat.double()).square().sum() + (
-            value.double() - value_hat.double()
-        ).square().sum()
-        energy = key.double().square().sum() + value.double().square().sum()
-        return cls(ratio=original / compressed, error=float((residual / energy).sqrt()))
+        squared = [
+            float((x.double() - x_hat.double()).square().sum() / x.double().square().sum())
+            for x, x_hat in ((key, key_hat), (value, value_hat))
+        ]
+        return cls(ratio=original / compressed, error=(sum(squared) / 2) ** 0.5)
 
 
 class Inputs:

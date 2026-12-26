@@ -102,7 +102,12 @@ class Jolt(Compressor):
     # ------------------------------------------------------------------
 
     def tucker(self, x: torch.Tensor) -> PartialTucker:
-        """Return the decomposition strategy for ``x`` (exact SVD on both modes)."""
+        """Return the decomposition strategy for ``x`` (exact SVD on both modes).
+
+        Exact SVD needs nothing from ``x``; subclasses such as :class:`Flash`
+        size their sketches from its shape.
+        """
+        del x
         return PartialTucker()
 
     # ------------------------------------------------------------------
@@ -179,7 +184,6 @@ class Jolt(Compressor):
                 spectrum=Spectrum.from_tensor(x),
                 bits=self.bits,
                 noise=self.calibrate(x, kind),
-                energy=float(x.to(torch.float64).square().sum()),
             )
             for kind, x in tensors.items()
         ]
@@ -229,24 +233,21 @@ class Jolt(Compressor):
             for x, cell, pick in zip(sources, cells, plan.allocations, strict=True)
         ]
         measured = sum(
-            cell.energy * self.relative_error(x, payload)
-            for x, cell, payload in zip(sources, cells, payloads, strict=True)
+            self.relative_error(x, payload) for x, payload in zip(sources, payloads, strict=True)
         )
         residual_only = replace(self.allocator, grid=replace(self.allocator.grid, factored=False))
         try:
             fallback = residual_only.optimize(cells, cost, noise)
         except AllocatorNoFeasibleError:
+            log.debug("jolt: residual-only plan infeasible at this budget; keeping factored plan")
             return payloads
-        exact = sum(
-            cell.energy * pick.error for cell, pick in zip(cells, fallback.allocations, strict=True)
-        )
+        exact = sum(pick.error for pick in fallback.allocations)
         if exact >= measured:
             return payloads
-        energy = sum(cell.energy for cell in cells) or 1.0
         log.info(
             "jolt: measured error %.3e exceeds residual-only %.3e at the same budget; using %s",
-            measured / energy,
-            exact / energy,
+            measured / len(cells),
+            exact / len(cells),
             [pick.bits for pick in fallback.allocations],
         )
         return [
@@ -287,7 +288,7 @@ class Jolt(Compressor):
             )
         if pick.bits > 0:
             codec = self.codec(pick.bits, kind)
-            residual = x.to(torch.float32) - self.expand(stored, x.shape)
+            residual = x.to(torch.float32) - self.expand(stored, x.shape, x.device)
             stored.update(codec.encode(residual))
             metadata.update(codec.metadata())
         return self.package(x, metadata, stored)
@@ -295,12 +296,12 @@ class Jolt(Compressor):
     @classmethod
     def relative_error(cls, x: torch.Tensor, payload: Payload) -> float:
         """Measured squared relative error of ``payload`` against ``x``."""
-        source = x.to(torch.float64)
-        energy = float(source.square().sum())
+        source = x.float()
+        energy = float(torch.linalg.vector_norm(source) ** 2)
         if energy <= 0.0:
             return 0.0
-        restored = cls.reconstruct(payload).to(torch.float64)
-        return float((source - restored).square().sum()) / energy
+        restored = cls.reconstruct(payload).float()
+        return float(torch.linalg.vector_norm(source - restored) ** 2) / energy
 
     @staticmethod
     def summary(payload: Payload) -> tuple[object, ...]:
@@ -312,10 +313,13 @@ class Jolt(Compressor):
     # ------------------------------------------------------------------
 
     @staticmethod
-    def expand(data: dict[str, torch.Tensor], shape: tuple[int, ...] | torch.Size) -> torch.Tensor:
+    def expand(
+        data: dict[str, torch.Tensor],
+        shape: tuple[int, ...] | torch.Size,
+        device: torch.device,
+    ) -> torch.Tensor:
         """Float32 Tucker reconstruction from stored payload tensors (zeros without factors)."""
         if "core" not in data:
-            device = next(iter(data.values())).device if data else torch.device("cpu")
             return torch.zeros(tuple(shape), dtype=torch.float32, device=device)
         factors = Tucker(
             core=data["core"].to(torch.float32) * data["core_scale"].to(torch.float32),
@@ -328,7 +332,8 @@ class Jolt(Compressor):
     def reconstruct(cls, payload: Payload) -> torch.Tensor:
         """Tucker reconstruction plus the decoded residual, cast to the input dtype."""
         shape = tuple(int(size) for size in payload.shape)
-        restored = cls.expand(payload.data, shape)
+        device = next(iter(payload.data.values())).device
+        restored = cls.expand(payload.data, shape, device)
         codec = ResidualCodec.from_metadata(payload.metadata)
         if codec is not None:
             restored = restored + codec.decode(payload.data, (shape[0], shape[1], shape[2]))

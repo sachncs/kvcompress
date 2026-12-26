@@ -31,7 +31,7 @@ import logging
 import math
 from abc import ABC, abstractmethod
 from collections.abc import Iterator, Sequence
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, field
 from typing import ClassVar
 
 import torch
@@ -187,8 +187,9 @@ class QuantisationNoise:
         """Relative squared error of each ``(original, reconstruction)`` pair."""
         table = {0: 1.0}
         for width, (source, restored) in pairs.items():
-            energy = float(source.double().square().sum())
-            error = float((source.double() - restored.double()).square().sum())
+            # float32 on-device: MPS has no float64, and norms do not need it.
+            energy = float(torch.linalg.vector_norm(source.float()) ** 2)
+            error = float(torch.linalg.vector_norm(source.float() - restored.float()) ** 2)
             table[width] = min(1.0, error / energy) if energy > 0.0 else 0.0
         return table
 
@@ -301,9 +302,11 @@ class Cell:
         bits: residual widths this cell may use.
         noise: noise measured on this cell; the allocator's shared model
             when ``None``.
-        energy: ``‖X‖²`` of the cell. Allocators minimise total distortion
-            ``Σ error · energy``, so a high-energy cell (keys, typically)
-            gets more bytes than a quiet one.
+
+    Allocators minimise the sum of per-cell *relative* errors: every cell
+    counts equally whatever its norm. Weighting by ``‖X‖²`` instead starves
+    the low-norm tensor (values, on Llama-family models) and wrecks
+    perplexity: TinyLlama at 8x went from 18.9 to 1313.
     """
 
     shape: tuple[int, int, int]
@@ -311,7 +314,6 @@ class Cell:
     spectrum: Spectrum | None = None
     bits: tuple[int, ...] = (0, 2, 4, 8)
     noise: QuantisationNoise | None = None
-    energy: float = 1.0
 
 
 @dataclass(frozen=True)
@@ -324,7 +326,6 @@ class Pick:
         bits: residual width.
         cost_bytes: exact payload bytes.
         error: predicted squared relative error.
-        energy: the cell's ``‖X‖²``.
     """
 
     r_token: int
@@ -332,7 +333,6 @@ class Pick:
     bits: int
     cost_bytes: int
     error: float
-    energy: float = 1.0
 
 
 @dataclass(frozen=True)
@@ -345,7 +345,6 @@ class CandidateGrid:
         bits: residual widths.
         cost: exact bytes (increasing).
         error: predicted squared relative error (strictly decreasing).
-        energy: the cell's ``‖X‖²``.
     """
 
     r_token: torch.Tensor
@@ -353,12 +352,6 @@ class CandidateGrid:
     bits: torch.Tensor
     cost: torch.Tensor
     error: torch.Tensor
-    energy: float = 1.0
-
-    @property
-    def distortion(self) -> torch.Tensor:
-        """Predicted absolute squared error, the quantity allocators minimise."""
-        return self.error * self.energy
 
     @classmethod
     def build(
@@ -393,7 +386,7 @@ class CandidateGrid:
         )
         truncation = spectrum.truncation_error(r_token, r_feature)
         error = truncation * (cell.noise or noise).of(bits, truncation)
-        return cls.frontier(r_token, r_feature, bits, total, error, cell.energy)
+        return cls.frontier(r_token, r_feature, bits, total, error)
 
     @classmethod
     def frontier(
@@ -403,7 +396,6 @@ class CandidateGrid:
         bits: torch.Tensor,
         cost: torch.Tensor,
         error: torch.Tensor,
-        energy: float = 1.0,
     ) -> CandidateGrid:
         """Keep candidates that strictly improve on every cheaper candidate's error."""
         by_error = torch.argsort(error, stable=True)
@@ -418,7 +410,6 @@ class CandidateGrid:
             bits=bits[keep],
             cost=cost[keep],
             error=error[keep],
-            energy=energy,
         )
 
     def pick(self, index: int) -> Pick:
@@ -429,7 +420,6 @@ class CandidateGrid:
             bits=int(self.bits[index]),
             cost_bytes=int(self.cost[index]),
             error=float(self.error[index]),
-            energy=self.energy,
         )
 
 
@@ -460,11 +450,10 @@ class Plan:
 
     @property
     def predicted_error(self) -> float:
-        """Predicted squared relative error over all cells together."""
-        energy = sum(pick.energy for pick in self.allocations)
-        if energy <= 0.0:
+        """Mean predicted squared relative error over the cells."""
+        if not self.allocations:
             return 0.0
-        return sum(pick.error * pick.energy for pick in self.allocations) / energy
+        return sum(pick.error for pick in self.allocations) / len(self.allocations)
 
     def __iter__(self) -> Iterator[Pick]:
         """Iterate over the per-cell picks."""
@@ -501,13 +490,6 @@ class Allocator(ABC):
         """
         if not cells:
             return Plan(target_ratio=self.target_ratio)
-        # Energies as fractions of the total keep distortion in [0, 1], so the
-        # Lagrange multiplier's search range is independent of tensor scale.
-        energy = sum(cell.energy for cell in cells)
-        cells = [
-            replace(cell, energy=cell.energy / energy if energy > 0.0 else 1.0 / len(cells))
-            for cell in cells
-        ]
         grids = [CandidateGrid.build(cell, cost, noise, self.grid) for cell in cells]
         if any(grid.cost.numel() == 0 for grid in grids):
             raise AllocatorNoFeasibleError(target_ratio=self.target_ratio, achieved_ratio=1.0)
@@ -554,7 +536,7 @@ class Allocator(ABC):
             best_gain, best_cell, best_index = 0.0, -1, -1
             for cell, (grid, index) in enumerate(zip(grids, chosen, strict=True)):
                 extra = grid.cost - grid.cost[index]
-                drop = grid.distortion[index] - grid.distortion
+                drop = grid.error[index] - grid.error
                 usable = (extra > 0) & (extra <= budget - total) & (drop > 0)
                 if not bool(usable.any()):
                     continue
@@ -598,7 +580,7 @@ class Bisect(Allocator):
     def minimisers(grids: Sequence[CandidateGrid], multiplier: float) -> list[int]:
         """Per-grid index minimising ``error + multiplier · cost``."""
         return [
-            int(torch.argmin(grid.distortion + multiplier * grid.cost.to(torch.float64)))
+            int(torch.argmin(grid.error + multiplier * grid.cost.to(torch.float64)))
             for grid in grids
         ]
 
@@ -608,5 +590,10 @@ class Greedy(Allocator):
     """Marginal-gain allocator starting from every cell's cheapest candidate."""
 
     def initial(self, grids: Sequence[CandidateGrid], budget: int) -> tuple[list[int], float]:
-        """Start at the cheapest candidate of each grid."""
+        """Start at the cheapest candidate of each grid.
+
+        The start ignores ``budget``: :meth:`Allocator.fill` spends whatever
+        the cheapest candidates leave over.
+        """
+        del budget
         return [0] * len(grids), 0.0

@@ -177,9 +177,7 @@ class TestJolt:
         assert joint_ratio(*payloads) >= 2.0
 
     @pytest.mark.parametrize("ratio", [2.5, 4.0, 6.0])
-    def test_never_worse_than_residual_only_allocation(
-        self, ratio: float, relative_error: Callable[[torch.Tensor, torch.Tensor], float]
-    ) -> None:
+    def test_never_worse_than_residual_only_allocation(self, ratio: float) -> None:
         generator = torch.Generator().manual_seed(7)
         key = torch.randn(4, 64, 32, generator=generator)
         value = torch.randn(4, 64, 32, generator=generator)
@@ -218,15 +216,12 @@ class TestJolt:
         payload = Jolt().encode_pick(kv[0], "key", Pick(5, 3, 4, 0, 0.0))
         assert Jolt.summary(payload) == (5, 3, 4)
 
-    def test_cells_measure_energy_spectrum_and_noise(
-        self, kv: tuple[torch.Tensor, torch.Tensor]
-    ) -> None:
+    def test_cells_measure_spectrum_and_noise(self, kv: tuple[torch.Tensor, torch.Tensor]) -> None:
         jolt = Jolt(bits=(0, 2, 8))
         key_cell, value_cell = jolt.cells({"key": kv[0], "value": kv[1]})
         assert (key_cell.kind, value_cell.kind) == ("key", "value")
         assert key_cell.shape == (4, 96, 32)
         assert key_cell.bits == (0, 2, 8)
-        assert key_cell.energy == pytest.approx(float(kv[0].double().square().sum()))
         assert key_cell.spectrum is not None
         assert key_cell.noise is not None
         assert key_cell.noise.raw_mse is not None
