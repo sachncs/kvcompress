@@ -1,14 +1,12 @@
-"""Paper reproduction scripts.
+"""Paper reproductions that need a full model.
 
-Modules:
+* :class:`PerplexityBenchmark` — Table 1 perplexity under compression.
 
-- :mod:`kvfold.paper.table2` — Table 2 reconstruction-error benchmarks.
-- :mod:`kvfold.paper.perplexity` — Table 1 WikiText perplexity sweep.
-- :mod:`kvfold.paper.longbench` — long-context evaluation (research-only).
-
-Each module is importable; the CLI exposes them as ``kvfold paper {table1, table2, longbench}``.
+Table 2 (reconstruction error) is :class:`kvfold.bench.ReconstructionBenchmark`.
 """
 
 from __future__ import annotations
 
-__all__ = ["longbench", "perplexity", "table2"]
+from kvfold.paper.perplexity import PerplexityBenchmark, PerplexityResult
+
+__all__ = ["PerplexityBenchmark", "PerplexityResult"]

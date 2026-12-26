@@ -1,166 +1,165 @@
-"""Compression / decompression speed benchmark.
-
-Measures mean wall time for :meth:`Compressor.compress` and
-:meth:`Compressor.decompress` across JoLT, Flash, and the low-rank
-baseline. Includes warm-up iterations to amortise first-call cache effects.
-
-Usage::
-
-    python -m kvfold.bench.speed --T 1024 --dh 128 --ratio 3
-
-On CPU the three methods are roughly comparable at small T; Flash
-pulls ahead at T ≥ 1024 once the SVD becomes the bottleneck.
-"""
+"""Speed benchmark: wall time of compress and restore."""
 
 from __future__ import annotations
 
-import argparse
-import json
 import logging
+import statistics
 import time
+from collections.abc import Callable
+from dataclasses import dataclass
 from math import sqrt
-from statistics import mean, stdev
+from typing import Any, ClassVar
 
-import torch
-
-from kvfold.core.flash import Flash
-from kvfold.core.jolt import Jolt
-from kvfold.core.low import Low
+from kvfold.bench.base import KvBenchmark
+from kvfold.bench.report import Column
 
 log = logging.getLogger(__name__)
 
 
-def time_call(fn, n_warmup: int = 1, n_iter: int = 5) -> float:
-    """Return mean wall time in milliseconds across ``n_iter`` calls.
+@dataclass(frozen=True)
+class Timing:
+    """Wall-time statistics of repeated calls, in milliseconds.
 
-    Includes ``n_warmup`` unmeasured calls before the timed loop to
-    amortise first-call cache effects (PyTorch's allocator, JIT
-    compilation, etc.).
+    Attributes:
+        mean_ms: sample mean.
+        std_ms: sample standard deviation.
+        ci95_ms: half-width of the normal-approximation 95% interval.
+        min_ms: fastest call.
+        max_ms: slowest call.
     """
-    return _time_call_stats(fn, n_warmup=n_warmup, n_iter=n_iter)["mean_ms"]
+
+    mean_ms: float
+    std_ms: float
+    ci95_ms: float
+    min_ms: float
+    max_ms: float
 
 
-def _time_call_stats(fn, *, n_warmup: int, n_iter: int) -> dict[str, float]:
-    """Measure wall-time samples and return mean, deviation, and extrema."""
-    if n_warmup < 0 or n_iter < 2:
-        raise ValueError("n_warmup must be >= 0 and n_iter must be >= 2")
-    for _ in range(n_warmup):
-        fn()
-    times = []
-    for _ in range(n_iter):
-        t0 = time.perf_counter()
-        fn()
-        times.append((time.perf_counter() - t0) * 1000)
-    return {
-        "mean_ms": mean(times),
-        "std_ms": stdev(times),
-        "ci95_ms": 1.96 * stdev(times) / sqrt(len(times)),
-        "min_ms": min(times),
-        "max_ms": max(times),
-    }
+@dataclass(frozen=True)
+class Timer:
+    """Times a callable after warm-up calls.
 
-
-def run_speed_sweep(
-    *,
-    m: int,
-    T: int,
-    dh: int,
-    ratio: float,
-    seed: int = 0,
-    warmup: int = 1,
-    iterations: int = 5,
-) -> list[dict[str, object]]:
-    """Measure compress / decompress wall time for each method at ``ratio``.
-
-    Args:
-        m: merged head × layer count.
-        T: token axis length.
-        dh: per-head feature dim.
-        ratio: compression ratio passed to JoLT and Flash.
-        seed: random seed for the synthetic K/V.
-        warmup: unmeasured calls before timing.
-        iterations: measured calls; must be at least two for deviation.
-
-    Returns:
-        List of result dicts; one per method.
+    Attributes:
+        warmup: unmeasured calls that absorb allocator and first-call costs.
+        iterations: measured calls; at least two so a deviation exists.
     """
-    torch.manual_seed(seed)
-    K = torch.randn(m, T, dh)
-    V = torch.randn(m, T, dh)
-    rows = []
 
-    comps = [
-        ("jolt", Jolt(ratio=ratio)),
-        ("flash", Flash(ratio=ratio)),
-        ("low", Low(rank=max(1, int(min(m * T, dh) / ratio)))),
-    ]
-    for name, comp in comps:
-        # Warm up the allocator.
-        kp, vp = comp.compress(K, V)
+    warmup: int = 1
+    iterations: int = 5
 
-        compress_stats = _time_call_stats(
-            lambda compressor=comp: compressor.compress(K, V),
-            n_warmup=warmup,
-            n_iter=iterations,
-        )
-        kp, vp = comp.compress(K, V)
-        decompress_stats = _time_call_stats(
-            lambda compressor=comp, key_payload=kp, value_payload=vp: compressor.restore(
-                key_payload, value_payload
-            ),
-            n_warmup=warmup,
-            n_iter=iterations,
-        )
+    def __post_init__(self) -> None:
+        """Validate the call counts.
 
-        original_bytes = K.numel() * K.element_size() * 2
-        compressed_bytes = kp.bytes_compressed + vp.bytes_compressed
-        rows.append(
-            {
-                "method": name,
-                "compress_ms": compress_stats["mean_ms"],
-                "compress_std_ms": compress_stats["std_ms"],
-                "compress_ci95_ms": compress_stats["ci95_ms"],
-                "compress_min_ms": compress_stats["min_ms"],
-                "compress_max_ms": compress_stats["max_ms"],
-                "decompress_ms": decompress_stats["mean_ms"],
-                "decompress_std_ms": decompress_stats["std_ms"],
-                "decompress_ci95_ms": decompress_stats["ci95_ms"],
-                "decompress_min_ms": decompress_stats["min_ms"],
-                "decompress_max_ms": decompress_stats["max_ms"],
-                "bytes_original": original_bytes,
-                "bytes_compressed": compressed_bytes,
-                "ratio_achieved": original_bytes / compressed_bytes,
-            }
-        )
-    return rows
+        Raises:
+            ValueError: if ``warmup < 0`` or ``iterations < 2``.
+        """
+        if self.warmup < 0 or self.iterations < 2:
+            raise ValueError("warmup must be >= 0 and iterations must be >= 2")
 
-
-def main() -> None:  # pragma: no cover
-    """CLI entry point. Parses ``--m --T --dh --ratio --seed --output``."""
-    parser = argparse.ArgumentParser(description="Compression speed benchmark")
-    parser.add_argument("--m", type=int, default=8)
-    parser.add_argument("--T", type=int, default=1024)
-    parser.add_argument("--dh", type=int, default=128)
-    parser.add_argument("--ratio", type=float, default=3.0)
-    parser.add_argument("--seed", type=int, default=0)
-    parser.add_argument("--output", type=str, default=None)
-    args = parser.parse_args()
-
-    rows = run_speed_sweep(m=args.m, T=args.T, dh=args.dh, ratio=args.ratio, seed=args.seed)
-
-    print(f"{'method':<14} {'compress_ms':>14} {'decompress_ms':>14} {'ratio':>10}")
-    print("-" * 60)
-    for r in rows:
-        print(
-            f"{r['method']:<14} {r['compress_ms']:>14.2f} "
-            f"{r['decompress_ms']:>14.2f} {r['ratio_achieved']:>9.2f}x"
+    def measure(self, call: Callable[[], Any]) -> Timing:
+        """Return wall-time statistics of ``call``."""
+        for _ in range(self.warmup):
+            call()
+        samples = []
+        for _ in range(self.iterations):
+            start = time.perf_counter()
+            call()
+            samples.append((time.perf_counter() - start) * 1000)
+        std = statistics.stdev(samples)
+        return Timing(
+            mean_ms=statistics.mean(samples),
+            std_ms=std,
+            ci95_ms=1.96 * std / sqrt(len(samples)),
+            min_ms=min(samples),
+            max_ms=max(samples),
         )
 
-    if args.output:
-        with open(args.output, "w") as f:
-            json.dump(rows, f, indent=2)
+
+@dataclass(frozen=True)
+class SpeedResult:
+    """Compress and restore timings of one contender on one sample.
+
+    Attributes:
+        sample: sample name.
+        label: contender label.
+        method: registered method name.
+        compress: timing of ``compress(key, value)``.
+        restore: timing of ``restore(key_payload, value_payload)``.
+        ratio_achieved: achieved compression ratio.
+    """
+
+    sample: str
+    label: str
+    method: str
+    compress: Timing
+    restore: Timing
+    ratio_achieved: float
 
 
-if __name__ == "__main__":
-    logging.basicConfig(level=logging.INFO)
-    main()
+@dataclass(kw_only=True)
+class SpeedBenchmark(KvBenchmark[SpeedResult]):
+    """Measures compress and restore wall time for each contender.
+
+    Attributes:
+        timer: warm-up and iteration counts.
+    """
+
+    name: ClassVar[str] = "speed"
+    columns: ClassVar[tuple[Column, ...]] = (
+        Column("sample", "sample", 18, align="<"),
+        Column("label", "contender", 14, align="<"),
+        Column("compress_ms", "compress_ms", 12, ".2f"),
+        Column("restore_ms", "restore_ms", 12, ".2f"),
+        Column("ratio_achieved", "achieved", 9, ".2f"),
+    )
+
+    timer: Timer = Timer()
+
+    def measure(self) -> list[SpeedResult]:
+        """Time every contender on every sample."""
+        results = []
+        for sample in self.samples:
+            for contender in self.contenders:
+                compressor = contender.compressor
+                key, value = contender.compress(sample)
+                compress = self.timer.measure(
+                    lambda c=compressor, s=sample: c.compress(s.key, s.value)
+                )
+                restore = self.timer.measure(lambda c=compressor, k=key, v=value: c.restore(k, v))
+                results.append(
+                    SpeedResult(
+                        sample=sample.name,
+                        label=contender.label,
+                        method=contender.method,
+                        compress=compress,
+                        restore=restore,
+                        ratio_achieved=(key.bytes_original + value.bytes_original)
+                        / (key.bytes_compressed + value.bytes_compressed),
+                    )
+                )
+                log.debug(
+                    "speed %s %s: compress %.2f ms, restore %.2f ms",
+                    sample.name,
+                    contender.label,
+                    compress.mean_ms,
+                    restore.mean_ms,
+                )
+        return results
+
+    def parameters(self) -> dict[str, Any]:
+        """Return sample shapes, contenders and timer settings."""
+        return {
+            **super().parameters(),
+            "warmup": self.timer.warmup,
+            "iterations": self.timer.iterations,
+        }
+
+    def row(self, result: SpeedResult) -> dict[str, Any]:
+        """Return mean timings flattened for the table."""
+        return {
+            "sample": result.sample,
+            "label": result.label,
+            "compress_ms": result.compress.mean_ms,
+            "restore_ms": result.restore.mean_ms,
+            "ratio_achieved": result.ratio_achieved,
+        }

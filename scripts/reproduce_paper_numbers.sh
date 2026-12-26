@@ -1,32 +1,24 @@
 #!/usr/bin/env bash
-# Run every paper-table script in order. Writes JSON outputs under results/.
+# Run every paper benchmark in order. Writes JSON outputs under results/.
 set -euo pipefail
 
 mkdir -p results
 
-echo "== table 2 reconstruction =="
-python -m scripts.run_table2_reconstruction \
-    --T 1024 --ratio 2.0 \
-    --output results/table2_ratio2.json
-python -m scripts.run_table2_reconstruction \
-    --T 1024 --ratio 3.0 \
-    --output results/table2_ratio3.json
+echo "== table 2 reconstruction (synthetic, then captured gpt2 K/V) =="
+kvfold --log-level INFO benchmark --suite reconstruction --ratio 2 --ratio 3 \
+    --length 1024 --output-dir results/synthetic
+kvfold --log-level INFO benchmark --suite reconstruction --ratio 2 --ratio 3 \
+    --kv tests/fixtures/kv/gpt2.safetensors --output-dir results/gpt2
 
-echo "== memory benchmark =="
-python -m scripts.run_memory_benchmark \
-    --T 1024 --dh 128 \
-    --ratios 2 3 4 5 8 \
-    --methods jolt flash low \
-    --output results/memory.json
+echo "== memory and speed benchmarks =="
+kvfold --log-level INFO benchmark --suite memory --length 1024 --head-dim 128 \
+    --output-dir results/synthetic
+kvfold --log-level INFO benchmark --suite speed --length 1024 --head-dim 128 --ratio 3 \
+    --output-dir results/synthetic
 
-echo "== speed benchmark =="
-python -m scripts.run_speed_benchmark \
-    --T 1024 --dh 128 --ratio 3 \
-    --output results/speed.json
-
-echo "== perplexity grid (Table 1) =="
-python -m scripts.run_table1_perplexity \
-    --length 1024 --ratios 1 2 3 4 5 8 --model gpt2 \
+echo "== perplexity grid (Table 1; needs the paper extra) =="
+kvfold --log-level INFO perplexity --model gpt2 --length 1024 \
+    --ratio 1 --ratio 2 --ratio 3 --ratio 4 --ratio 5 --ratio 8 \
     --output results/perplexity.json || true
 
 echo "== done. results in ./results/ =="

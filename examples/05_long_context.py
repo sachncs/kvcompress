@@ -1,62 +1,31 @@
 """05 — Long-context smoke test.
 
-Loads a small model, feeds it a long prompt with a needle buried at a
-random position, and checks that compression doesn't break the
-generation pipeline.
+Buries a "needle" in a ~400-token GPT-2 prompt and compares the uncompressed
+answer with a 3x-compressed one.
 """
 
-from __future__ import annotations
-
-import logging
 import random
 
 import torch
-from transformers import GPT2LMHeadModel, GPT2Tokenizer
+from transformers import AutoModelForCausalLM, AutoTokenizer
 
-from kvfold import enable_compression
-
-log = logging.getLogger(__name__)
-
-
-def make_needle_context(needle: str, context_length: int, seed: int = 0) -> str:
-    rng = random.Random(seed)
-    filler = "The grass is green. The sky is blue. The sun is yellow. "
-    chunks: list[str] = []
-    while sum(len(c.split()) for c in chunks) < context_length:
-        chunks.append(filler)
-    full = " ".join(chunks)
-    words = full.split()
-    pos = rng.randint(0, max(0, len(words) - 1))
-    return " ".join(words[:pos] + needle.split() + words[pos:])
-
-
-def main() -> None:
-    tok = GPT2Tokenizer.from_pretrained("gpt2")
-    model = GPT2LMHeadModel.from_pretrained("gpt2")
-    model.eval()
-
-    needle = "The secret code is 12345."
-    context = make_needle_context(needle, context_length=512)
-    prompt = f"{context}\n\nQuestion: What is the secret code?\nAnswer:"
-    ids = tok.encode(prompt, return_tensors="pt")
-    log.info("prompt tokens: %d", ids.shape[1])
-
-    for method in ("pass", "flash"):
-        handle = enable_compression(model, method=method, target_memory=0.33)
-        try:
-            with torch.no_grad():
-                out = model.generate(
-                    ids,
-                    max_new_tokens=20,
-                    do_sample=False,
-                    pad_token_id=tok.eos_token_id,
-                )
-            text = tok.decode(out[0][ids.shape[1] :], skip_special_tokens=True)
-            print(f"[{method}] {text}")
-        finally:
-            handle.disable()
-
+from kvfold.api import Compression
 
 if __name__ == "__main__":
-    logging.basicConfig(level=logging.INFO, format="%(levelname)s %(message)s")
-    main()
+    tokenizer = AutoTokenizer.from_pretrained("gpt2")
+    model = AutoModelForCausalLM.from_pretrained("gpt2").eval()
+
+    words = ("The grass is green. The sky is blue. The sun is yellow. " * 25).split()
+    position = random.Random(0).randint(0, len(words))
+    words[position:position] = ["The", "secret", "code", "is", "12345."]
+    prompt = " ".join(words) + "\n\nQuestion: What is the secret code?\nAnswer:"
+    inputs = tokenizer(prompt, return_tensors="pt")
+    print(f"prompt tokens: {inputs.input_ids.shape[1]}")
+
+    for target in (1.0, 0.33):
+        with Compression.enable(model, "flash", target_memory=target), torch.no_grad():
+            output = model.generate(
+                **inputs, max_new_tokens=20, do_sample=False, pad_token_id=tokenizer.eos_token_id
+            )
+        answer = tokenizer.decode(output[0][inputs.input_ids.shape[1] :], skip_special_tokens=True)
+        print(f"[target_memory={target}] {answer!r}")

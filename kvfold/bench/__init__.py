@@ -1,16 +1,45 @@
-"""Benchmark scripts and orchestration.
+"""Benchmarks for kvfold compressors.
 
-Each module here is a Typer-style entry point that can also be invoked
-via ``python -m kvfold.bench.<name>``. They are wired into the
-top-level :mod:`kvfold.cli` ``benchmark`` command.
+* :class:`MemoryBenchmark` — bytes held by compressed versus raw K/V.
+* :class:`SpeedBenchmark` — compress and restore wall time.
+* :class:`ReconstructionBenchmark` — relative Frobenius error (paper Table 2).
+* :class:`KvCapture` — record real per-layer K/V from a Hugging Face model.
 
-* :mod:`.memory` — bytes occupied by the compressed cache at different
-  ratios.
-* :mod:`.throughput` — compress / decompress wall time per call.
-* :mod:`.reconstruction` — relative Frobenius error at the requested
-  ratio (mirrors paper Table 2).
-* :mod:`.plot` — matplotlib bar charts for memory and reconstruction
-  sweeps (no-op if matplotlib is not installed).
+Every benchmark accepts :class:`KvSample` inputs, either synthetic
+(:meth:`KvSample.gaussian`, :meth:`KvSample.spectral`) or captured from a
+model (:meth:`KvSample.load`), and records a :class:`Provenance` with its
+results.
 """
 
-__all__: list[str] = []
+from __future__ import annotations
+
+from kvfold.bench.base import Benchmark, Contender, KvBenchmark
+from kvfold.bench.capture import KvCapture, KvSnapshot
+from kvfold.bench.memory import MemoryBenchmark, MemoryResult
+from kvfold.bench.plot import Plotter
+from kvfold.bench.provenance import Provenance
+from kvfold.bench.reconstruction import ReconstructionBenchmark, ReconstructionResult
+from kvfold.bench.report import Column, Reporter
+from kvfold.bench.sample import KvSample
+from kvfold.bench.speed import SpeedBenchmark, SpeedResult, Timer, Timing
+
+__all__ = [
+    "Benchmark",
+    "Column",
+    "Contender",
+    "KvBenchmark",
+    "KvCapture",
+    "KvSample",
+    "KvSnapshot",
+    "MemoryBenchmark",
+    "MemoryResult",
+    "Plotter",
+    "Provenance",
+    "ReconstructionBenchmark",
+    "ReconstructionResult",
+    "Reporter",
+    "SpeedBenchmark",
+    "SpeedResult",
+    "Timer",
+    "Timing",
+]

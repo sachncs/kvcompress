@@ -1,116 +1,105 @@
-"""Plot helpers for benchmark scripts.
-
-Uses matplotlib (optional, in the ``bench`` extra) and saves PNG figures
-next to the benchmark output JSON. When matplotlib is not installed
-each function returns silently rather than raising — benchmarks that
-write JSON still complete; only the plot step is skipped.
-
-We don't pin matplotlib to a version: the API surface used here
-(``plt.subplots``, ``ax.bar``, ``ax.set_yscale``, ``fig.savefig``) has
-been stable since matplotlib 3.x.
-"""
+"""Charts for benchmark results (requires the optional ``bench`` extra)."""
 
 from __future__ import annotations
 
-import json
+import importlib.util
 import logging
+from collections.abc import Sequence
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
+
+if TYPE_CHECKING:
+    from kvfold.bench.memory import MemoryResult
+    from kvfold.bench.reconstruction import ReconstructionResult
 
 log = logging.getLogger(__name__)
 
 
-def have_matplotlib() -> bool:
-    """Return True if ``matplotlib`` is importable."""
-    try:
-        import matplotlib  # noqa: F401
+class Plotter:
+    """Saves benchmark results as PNG bar charts.
 
-        return True
-    except ImportError:
-        return False
-
-
-def plot_memory_sweep(rows: list[dict[str, Any]], output_path: str | Path) -> None:
-    """Bar chart: bytes_compressed vs ratio_target, grouped by method.
+    Each chart method returns ``False`` without raising when matplotlib is not
+    installed, so benchmarks that only need JSON still complete.
 
     Args:
-        rows: list of dicts as written by :func:`run_memory_sweep`.
-        output_path: destination PNG path.
-
-    Skips silently if matplotlib isn't installed.
+        dpi: resolution of saved figures.
     """
-    if not have_matplotlib():
-        log.warning("matplotlib not installed; skipping plot")
-        return
-    import matplotlib.pyplot as plt
 
-    methods = sorted({r["method"] for r in rows})
-    ratios = sorted({r["ratio_target"] for r in rows})
-    fig, ax = plt.subplots(figsize=(7, 4))
-    width = 0.8 / max(1, len(methods))
-    for i, m in enumerate(methods):
-        ys = [
-            next(
-                (
-                    r["bytes_compressed"]
-                    for r in rows
-                    if r["method"] == m and r["ratio_target"] == r_target
-                ),
-                0,
-            )
-            for r_target in ratios
-        ]
-        xs = [j + i * width for j in range(len(ratios))]
-        ax.bar(xs, ys, width=width, label=m)
-    ax.set_xticks([j + width * (len(methods) - 1) / 2 for j in range(len(ratios))])
-    ax.set_xticklabels([str(r) for r in ratios])
-    ax.set_xlabel("Target compression ratio")
-    ax.set_ylabel("Bytes (compressed)")
-    ax.set_title("Memory benchmark")
-    ax.legend()
-    fig.tight_layout()
-    fig.savefig(output_path, dpi=120)
-    plt.close(fig)
+    def __init__(self, dpi: int = 120) -> None:
+        """Initialise the plotter."""
+        self.dpi = dpi
 
+    @staticmethod
+    def available() -> bool:
+        """Return ``True`` if matplotlib is importable."""
+        return importlib.util.find_spec("matplotlib") is not None
 
-def plot_reconstruction_table(rows: list[dict[str, Any]], output_path: str | Path) -> None:
-    """Bar chart: relative Frobenius error (K and V) per method.
+    def pyplot(self) -> Any:
+        """Return ``matplotlib.pyplot`` on the non-interactive backend, or ``None``."""
+        if not self.available():
+            log.warning("matplotlib is not installed; skipping chart")
+            return None
+        import matplotlib
 
-    Y-axis is log scale because the spread across methods is large.
-    Skips silently if matplotlib isn't installed.
-    """
-    if not have_matplotlib():
-        log.warning("matplotlib not installed; skipping plot")
-        return
-    import matplotlib.pyplot as plt
+        matplotlib.use("Agg")
+        import matplotlib.pyplot as plt
 
-    methods = [r["method"] for r in rows]
-    k_err = [r["rel_err_K"] for r in rows]
-    v_err = [r["rel_err_V"] for r in rows]
-    fig, ax = plt.subplots(figsize=(7, 4))
-    width = 0.35
-    xs = list(range(len(methods)))
-    ax.bar([x - width / 2 for x in xs], k_err, width=width, label="K error")
-    ax.bar([x + width / 2 for x in xs], v_err, width=width, label="V error")
-    ax.set_xticks(xs)
-    ax.set_xticklabels(methods, rotation=15)
-    ax.set_ylabel("Relative Frobenius error")
-    ax.set_yscale("log")
-    ax.set_title("Reconstruction fidelity")
-    ax.legend()
-    fig.tight_layout()
-    fig.savefig(output_path, dpi=120)
-    plt.close(fig)
+        return plt
 
+    def save(self, figure: Any, path: str | Path) -> None:
+        """Write ``figure`` to ``path`` and release it."""
+        path = Path(path)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        figure.tight_layout()
+        figure.savefig(path, dpi=self.dpi)
+        log.info("wrote chart %s", path)
 
-def load_json(path: str | Path) -> Any:
-    """Read a JSON file and return its parsed contents."""
-    with open(path) as f:
-        return json.load(f)
+    def memory(self, results: Sequence[MemoryResult], path: str | Path) -> bool:
+        """Bar chart of compressed bytes per contender.
 
+        Returns:
+            ``True`` if the chart was written.
+        """
+        plt = self.pyplot()
+        if plt is None:
+            return False
+        figure, axes = plt.subplots(figsize=(8, 4))
+        labels = [f"{r.sample}\n{r.label}" for r in results]
+        axes.bar(range(len(results)), [r.bytes_compressed for r in results])
+        axes.set_xticks(range(len(results)))
+        axes.set_xticklabels(labels, rotation=45, ha="right", fontsize=7)
+        axes.set_ylabel("Bytes (compressed)")
+        axes.set_title("Memory benchmark")
+        self.save(figure, path)
+        plt.close(figure)
+        return True
 
-__all__ = [
-    "load_json",
-    "plot_memory_sweep",
-    "plot_reconstruction_table",
-]
+    def reconstruction(self, results: Sequence[ReconstructionResult], path: str | Path) -> bool:
+        """Log-scale bar chart of key and value relative errors per contender.
+
+        Returns:
+            ``True`` if the chart was written.
+        """
+        plt = self.pyplot()
+        if plt is None:
+            return False
+        figure, axes = plt.subplots(figsize=(8, 4))
+        width = 0.4
+        positions = list(range(len(results)))
+        axes.bar(
+            [x - width / 2 for x in positions], [r.rel_err_k for r in results], width, label="K"
+        )
+        axes.bar(
+            [x + width / 2 for x in positions], [r.rel_err_v for r in results], width, label="V"
+        )
+        axes.set_xticks(positions)
+        axes.set_xticklabels(
+            [f"{r.sample}\n{r.label}" for r in results], rotation=45, ha="right", fontsize=7
+        )
+        axes.set_ylabel("Relative Frobenius error")
+        axes.set_yscale("log")
+        axes.set_title("Reconstruction fidelity")
+        axes.legend()
+        self.save(figure, path)
+        plt.close(figure)
+        return True

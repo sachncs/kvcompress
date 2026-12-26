@@ -1,338 +1,275 @@
-"""kvfold CLI.
+"""kvfold command-line interface.
 
-Top-level Typer app exposing the user-facing commands:
+Commands:
 
 * ``kvfold version`` — print the installed version.
-* ``kvfold validate`` — run a smoke test on synthetic K/V and, if
-  ``transformers`` is installed, on a small HF model.
-* ``kvfold benchmark`` — orchestrate the memory / speed /
-  reconstruction benchmarks. Spawns each benchmark module as a
-  subprocess so a failure in one doesn't take down the others.
-* ``kvfold profile`` — run a single model through ``model.generate``
-  with compression enabled, printing cumulative stats.
-* ``kvfold compress`` — one-shot compression on a single prompt.
+* ``kvfold validate`` — round-trip synthetic K/V and, unless ``--skip-hf``,
+  generate with GPT-2 under compression.
+* ``kvfold benchmark`` — memory, speed and reconstruction benchmarks on
+  synthetic or captured K/V.
+* ``kvfold perplexity`` — paper Table 1 perplexity sweep.
+* ``kvfold profile`` — generate with compression and report throughput and stats.
+* ``kvfold compress`` — generate from one prompt with compression enabled.
+* ``kvfold capture`` — save a model's per-layer K/V to safetensors.
 
-Why subprocess for benchmarks: a misbehaving benchmark (e.g. an OOM)
-should fail loudly without aborting the orchestration. Each benchmark
-script writes its own JSON output, so a partial run still leaves usable
-artefacts on disk.
+``--log-level`` (before the command) configures logging; this is the only
+place kvfold configures logging handlers.
 """
 
 from __future__ import annotations
 
 import json
 import logging
-import subprocess
-import sys
+import time
 from pathlib import Path
+from typing import Any
 
+import torch
 import typer
 
 from kvfold import __version__
+from kvfold.api import Compression, TargetMemory
+from kvfold.bench.base import KvBenchmark
+from kvfold.bench.capture import KvCapture
+from kvfold.bench.memory import MemoryBenchmark
+from kvfold.bench.plot import Plotter
+from kvfold.bench.reconstruction import ReconstructionBenchmark
+from kvfold.bench.report import Column, Reporter
+from kvfold.bench.sample import KvSample
+from kvfold.bench.speed import SpeedBenchmark, Timer
+from kvfold.core import Compressor
 
 log = logging.getLogger(__name__)
 
-app = typer.Typer(help="kvfold — KV cache compression for decoder-only LLMs")
 
-
-@app.command()
-def version() -> None:
-    """Print the kvfold version."""
-    typer.echo(__version__)
-
-
-@app.command()
-def validate(
-    skip_hf: bool = typer.Option(False, help="Skip the Hugging Face smoke test"),
-) -> None:
-    """Run a smoke test of the installed package.
-
-    Three checks:
-
-    1. JoLT round-trip on synthetic K/V. Should report a small relative
-       Frobenius error (typically < 0.5 for the default settings).
-    2. Flash round-trip on the same K/V.
-    3. End-to-end generation with GPT-2 (unless ``--skip-hf`` is given
-       or ``transformers`` isn't installed).
-    """
-    import torch
-
-    import kvfold
-
-    typer.echo(f"kvfold {kvfold.__version__}")
-
-    # 1. JoLT round-trip.
-    from kvfold import Flash, Jolt
-
-    K = torch.randn(4, 32, 16)
-    V = torch.randn(4, 32, 16)
-    comp = Jolt(ratio=2.0)
-    kp, vp = comp.compress(K, V)
-    k_hat, _v_hat = comp.restore(kp, vp)
-    rel_err = float(torch.linalg.norm(K - k_hat) / torch.linalg.norm(K))
-    typer.echo(f"  JoLT round-trip rel error: {rel_err:.4f}")
-    if rel_err > 1.0:
-        typer.echo("  FAIL")
-        raise typer.Exit(code=1) from None
-
-    # 2. Flash round-trip.
-    fj = Flash(ratio=2.0)
-    kp, vp = fj.compress(K, V)
-    k_hat, _v_hat = fj.restore(kp, vp)
-    rel_err = float(torch.linalg.norm(K - k_hat) / torch.linalg.norm(K))
-    typer.echo(f"  Flash round-trip rel error: {rel_err:.4f}")
-
-    # 3. HF smoke test.
-    if not skip_hf:
-        try:
-            from transformers import GPT2LMHeadModel, GPT2Tokenizer
-
-            from kvfold import enable_compression
-
-            tok = GPT2Tokenizer.from_pretrained("gpt2")
-            model = GPT2LMHeadModel.from_pretrained("gpt2")
-            model.eval()
-            handle = enable_compression(model, method="flash", ratio=2.0)
-            try:
-                ids = tok.encode("Hello", return_tensors="pt")
-                with torch.no_grad():
-                    out = model.generate(
-                        ids,
-                        max_new_tokens=5,
-                        do_sample=False,
-                        pad_token_id=tok.eos_token_id,
-                    )
-                typer.echo(f"  HF smoke test: {tok.decode(out[0])}")
-            finally:
-                handle.disable()
-        except Exception as e:
-            typer.echo(f"  HF smoke test skipped: {e}")
-
-    typer.echo("kvfold validate: OK")
-
-
-def run_subprocess(args: list[str], label: str, timeout: float = 600.0) -> bool:
-    """Run a benchmark subprocess; return True on success, False on failure.
-
-    The orchestration contract says "a failure in one doesn't take down the
-    others" but the original implementation used
-    ``subprocess.check_call`` which aborts the whole orchestration.
-    We catch ``CalledProcessError`` and return False; the orchestration
-    continues so the user gets a partial report.
-    """
-    typer.echo(f"== {label} ==")
-    try:
-        subprocess.check_call(args, timeout=timeout)
-        return True
-    except subprocess.CalledProcessError as e:
-        typer.echo(f"  {label} FAILED with exit code {e.returncode}", err=True)
-        return False
-    except subprocess.TimeoutExpired:
-        typer.echo(f"  {label} TIMED OUT after {timeout}s", err=True)
-        return False
-
-
-@app.command()
-def benchmark(
-    suite: str = typer.Option("all", help="which benchmark suite to run"),
-    output_dir: Path = typer.Option(Path("benchmarks/output"), help="output directory"),
-    timeout: float = typer.Option(600.0, help="per-suite timeout in seconds"),
-) -> None:
-    """Run the benchmark suite (memory / speed / reconstruction).
+class Cli:
+    """Typer commands bound to a shared :class:`Reporter`.
 
     Args:
-        suite: one of ``all``, ``memory``, ``speed``, ``reconstruction``.
-        output_dir: directory for JSON + PNG outputs.
-        timeout: per-suite timeout in seconds; default 600.
+        reporter: destination of tables; defaults to standard output.
 
-    Each sub-suite is spawned as a subprocess so a failure in one
-    doesn't take down the others. JSON files land in ``output_dir``;
-    matplotlib PNG charts are written next to them if matplotlib is
-    installed.
+    Attributes:
+        app: the Typer application with every command registered.
     """
-    output_dir.mkdir(parents=True, exist_ok=True)
-    results: list[tuple[str, bool]] = []
 
-    if suite in ("all", "memory"):
-        results.append(
-            (
-                "memory",
-                run_subprocess(
-                    [
-                        sys.executable,
-                        "-m",
-                        "kvfold.bench.memory",
-                        "--T",
-                        "1024",
-                        "--dh",
-                        "128",
-                        "--ratios",
-                        "2",
-                        "3",
-                        "4",
-                        "5",
-                        "8",
-                        "--methods",
-                        "jolt",
-                        "flash",
-                        "low",
-                        "--output",
-                        str(output_dir / "memory.json"),
-                    ],
-                    "memory",
-                    timeout=timeout,
-                ),
-            )
-        )
-
-    if suite in ("all", "speed"):
-        results.append(
-            (
-                "speed",
-                run_subprocess(
-                    [
-                        sys.executable,
-                        "-m",
-                        "kvfold.bench.throughput",
-                        "--T",
-                        "1024",
-                        "--dh",
-                        "128",
-                        "--ratio",
-                        "3",
-                        "--output",
-                        str(output_dir / "speed.json"),
-                    ],
-                    "speed",
-                    timeout=timeout,
-                ),
-            )
-        )
-
-    if suite in ("all", "reconstruction"):
-        results.append(
-            (
-                "reconstruction",
-                run_subprocess(
-                    [
-                        sys.executable,
-                        "-m",
-                        "kvfold.bench.reconstruction",
-                        "--T",
-                        "1024",
-                        "--ratio",
-                        "2",
-                        "--output",
-                        str(output_dir / "reconstruction.json"),
-                    ],
-                    "reconstruction",
-                    timeout=timeout,
-                ),
-            )
-        )
-
-    failed = [label for label, ok in results if not ok]
-    if failed:
-        typer.echo(f"benchmark failures: {', '.join(failed)}", err=True)
-        raise typer.Exit(code=1) from None
-    typer.echo(f"benchmark outputs in {output_dir}")
-
-
-@app.command()
-def profile(
-    model: str = typer.Option("gpt2", help="HF model id"),
-    ratio: float = typer.Option(3.0, help="compression ratio"),
-    max_new: int = typer.Option(20, help="tokens to generate"),
-    method: str = typer.Option(
-        "flash",
-        help="compression method: jolt, flash, low, int2, int4, int8, fp8, fp16, bf16, pass",
-    ),
-    seed: int = typer.Option(0, help="RNG seed"),
-    bits: str = typer.Option("0,2,4,8", help="comma-separated bit-widths"),
-    layer_groups: int = typer.Option(1, help="number of layer groups"),
-) -> None:
-    """Profile a model with compression enabled and print cumulative stats."""
-    run_subprocess(
-        [
-            sys.executable,
-            "-m",
-            "scripts.profile_model",
-            "--model",
-            model,
-            "--ratio",
-            str(ratio),
-            "--max-new",
-            str(max_new),
-            "--method",
-            method,
-            "--seed",
-            str(seed),
-            "--bits",
-            bits,
-            "--layer-groups",
-            str(layer_groups),
-        ],
-        "profile",
+    suites: tuple[type[KvBenchmark[Any]], ...] = (
+        MemoryBenchmark,
+        SpeedBenchmark,
+        ReconstructionBenchmark,
     )
+    methods_help = "compression method: " + ", ".join(Compressor.available())
 
+    def __init__(self, reporter: Reporter | None = None) -> None:
+        """Build the Typer app and register the bound commands."""
+        self.reporter = reporter or Reporter()
+        self.app = typer.Typer(
+            help="kvfold — KV cache compression for decoder-only LLMs",
+            no_args_is_help=True,
+        )
+        self.app.callback()(self.configure)
+        for command in (
+            self.version,
+            self.validate,
+            self.benchmark,
+            self.perplexity,
+            self.profile,
+            self.compress,
+            self.capture,
+        ):
+            self.app.command()(command)
 
-@app.command()
-def compress(
-    model: str = typer.Option(..., help="HF model id"),
-    method: str = typer.Option(
-        "flash",
-        help="compression method: jolt, flash, low, int2, int4, int8, fp8, fp16, bf16, pass",
-    ),
-    target: float = typer.Option(0.33, help="target memory fraction (e.g. 0.25)"),
-    prompt: str = typer.Option("Hello, my name is", help="prompt text"),
-    max_new: int = typer.Option(20, help="tokens to generate"),
-    seed: int = typer.Option(0, help="RNG seed"),
-    bits: str = typer.Option("0,2,4,8", help="comma-separated residual bit-widths"),
-    cache_implementation: str = typer.Option(
-        "dynamic",
-        help="HF cache_implementation value: dynamic or dynamic_full",
-    ),
-) -> None:
-    """Run a one-shot compression pass on a prompt and print the output.
+    def configure(
+        self,
+        log_level: str = typer.Option(
+            "WARNING", "--log-level", help="DEBUG, INFO, WARNING, ERROR or CRITICAL"
+        ),
+    ) -> None:
+        """Configure logging for every command."""
+        level = logging.getLevelName(log_level.upper())
+        if not isinstance(level, int):
+            raise typer.BadParameter(f"unknown log level {log_level!r}")
+        logging.basicConfig(level=level, format="%(levelname)s %(name)s: %(message)s", force=True)
 
-    Mirrors :func:`kvfold.api.enable_compression` kwarg-for-kwarg so
-    CLI users get the same surface as the Python API.
-    """
-    try:
-        import torch
-        from transformers import AutoModelForCausalLM, AutoTokenizer
+    def version(self) -> None:
+        """Print the kvfold version."""
+        typer.echo(__version__)
 
-        from kvfold import enable_compression
+    def validate(
+        self,
+        skip_hf: bool = typer.Option(False, help="Skip the Hugging Face smoke test"),
+        model: str = typer.Option("gpt2", help="HF model id for the smoke test"),
+    ) -> None:
+        """Round-trip synthetic K/V and optionally generate with a small model."""
+        typer.echo(f"kvfold {__version__}")
+        sample = KvSample.gaussian(heads=4, length=32, head_dim=16)
+        for method in ("jolt", "flash"):
+            compressor = Compressor.create(method, ratio=2.0)
+            key_hat, _ = compressor.restore(*compressor.compress(sample.key, sample.value))
+            error = ReconstructionBenchmark.relative_error(sample.key, key_hat)
+            typer.echo(f"  {method} round-trip rel error: {error:.4f}")
+            if error > 1.0:
+                typer.echo("  FAIL")
+                raise typer.Exit(code=1)
+        if not skip_hf:
+            text, _ = self.generate(model, "Hello", 5, "flash", ratio=2.0)
+            typer.echo(f"  HF smoke test: {text}")
+        typer.echo("kvfold validate: OK")
 
-        tok = AutoTokenizer.from_pretrained(model)
-        mdl = AutoModelForCausalLM.from_pretrained(model)
-        mdl.eval()
-        bits_tuple = tuple(int(b) for b in bits.split(",") if b)
-        handle = enable_compression(
-            mdl,
+    def benchmark(
+        self,
+        suite: str = typer.Option("all", help="all, memory, speed or reconstruction"),
+        kv: Path | None = typer.Option(
+            None, help="safetensors K/V from `kvfold capture`; synthetic when omitted"
+        ),
+        methods: list[str] | None = typer.Option(None, "--method", help="repeatable"),
+        ratios: list[float] | None = typer.Option(None, "--ratio", help="repeatable"),
+        heads: int = typer.Option(8, help="synthetic head count"),
+        length: int = typer.Option(1024, help="synthetic token count"),
+        head_dim: int = typer.Option(128, help="synthetic head dimension"),
+        warmup: int = typer.Option(1, help="speed warm-up calls"),
+        iterations: int = typer.Option(5, help="speed timed calls"),
+        seed: int = typer.Option(0, help="RNG seed"),
+        output_dir: Path | None = typer.Option(None, help="write <suite>.json here"),
+        plot: bool = typer.Option(False, help="also write <suite>.png (needs matplotlib)"),
+    ) -> None:
+        """Run the memory, speed and reconstruction benchmarks."""
+        chosen = [cls for cls in self.suites if suite in ("all", cls.name)]
+        if not chosen:
+            names = ", ".join(cls.name for cls in self.suites)
+            raise typer.BadParameter(f"unknown suite {suite!r}; choose all, {names}")
+        loaded = KvSample.load(kv) if kv is not None else None
+        for cls in chosen:
+            samples = loaded or [
+                cls.synthetic(heads=heads, length=length, head_dim=head_dim, seed=seed)
+            ]
+            options: dict[str, Any] = {}
+            if cls is SpeedBenchmark:
+                options["timer"] = Timer(warmup=warmup, iterations=iterations)
+            bench = cls.standard(samples, methods=methods, ratios=ratios, seed=seed, **options)
+            bench.run()
+            bench.report(self.reporter)
+            if output_dir is not None:
+                bench.to_json(output_dir / f"{cls.name}.json")
+                if plot:
+                    bench.plot(Plotter(), output_dir / f"{cls.name}.png")
+
+    def perplexity(
+        self,
+        model: str = typer.Option("gpt2", help="HF model id"),
+        method: str = typer.Option("jolt", help=methods_help),
+        ratios: list[float] = typer.Option([1.0, 2.0, 3.0, 4.0], "--ratio", help="repeatable"),
+        length: int = typer.Option(1024, help="tokens per chunk"),
+        max_chunks: int | None = typer.Option(None, help="limit evaluated chunks"),
+        seed: int = typer.Option(0, help="RNG seed"),
+        output: Path | None = typer.Option(None, help="JSON output path"),
+    ) -> None:
+        """Measure WikiText-2 perplexity at each compression ratio (paper Table 1)."""
+        from kvfold.paper.perplexity import PerplexityBenchmark
+
+        bench = PerplexityBenchmark(
+            model_id=model,
+            ratios=ratios,
             method=method,
-            target_memory=target,
+            sequence_length=length,
+            max_chunks=max_chunks,
             seed=seed,
-            bits=bits_tuple,
+        )
+        bench.run()
+        bench.report(self.reporter)
+        if output is not None:
+            bench.to_json(output)
+
+    def profile(
+        self,
+        model: str = typer.Option("gpt2", help="HF model id"),
+        method: str = typer.Option("flash", help=methods_help),
+        ratio: float = typer.Option(3.0, help="compression ratio"),
+        prompt: str = typer.Option("The quick brown fox jumps over the lazy dog", help="prompt"),
+        max_new: int = typer.Option(20, help="tokens to generate"),
+    ) -> None:
+        """Generate with compression enabled and report throughput and cache stats."""
+        _, stats = self.generate(model, prompt, max_new, method, ratio=ratio)
+        stats["tokens_per_s"] = max_new * 1000 / stats["generate_ms"]
+        columns = [
+            Column(name, name, max(12, len(name)), ".2f" if isinstance(value, float) else "")
+            for name, value in stats.items()
+        ]
+        self.reporter.table(f"profile {model} {method}@{ratio:g}x", columns, [stats])
+
+    def compress(
+        self,
+        model: str = typer.Option(..., help="HF model id"),
+        method: str = typer.Option("flash", help=methods_help),
+        target: float = typer.Option(0.33, help="target memory fraction (e.g. 0.25)"),
+        prompt: str = typer.Option("Hello, my name is", help="prompt text"),
+        max_new: int = typer.Option(20, help="tokens to generate"),
+        cache_implementation: str = typer.Option("dynamic", help="dynamic or dynamic_full"),
+    ) -> None:
+        """Generate from one prompt with compression and print the text and stats."""
+        text, stats = self.generate(
+            model,
+            prompt,
+            max_new,
+            method,
+            ratio=TargetMemory(target).ratio,
             cache_implementation=cache_implementation,
         )
-        try:
-            ids = tok.encode(prompt, return_tensors="pt")
-            with torch.no_grad():
-                out = mdl.generate(
-                    ids,
-                    max_new_tokens=max_new,
-                    do_sample=False,
-                    pad_token_id=tok.eos_token_id,
-                )
-            typer.echo(tok.decode(out[0]))
-            typer.echo(json.dumps(handle.stats_dict(), indent=2))
-        finally:
-            handle.disable()
-    except Exception as e:
-        typer.echo(f"error: {e}", err=True)
-        raise typer.Exit(code=1) from None
+        typer.echo(text)
+        typer.echo(json.dumps(stats, indent=2))
 
+    def capture(
+        self,
+        output: Path = typer.Option(..., help="destination .safetensors path"),
+        model: str = typer.Option("gpt2", help="HF model id"),
+        layers: list[int] | None = typer.Option(None, "--layer", help="repeatable; default all"),
+        max_tokens: int | None = typer.Option(None, help="truncate the token axis"),
+        prompt: str | None = typer.Option(None, help="prompt text; default public-domain text"),
+        seed: int = typer.Option(0, help="RNG seed"),
+    ) -> None:
+        """Capture per-layer K/V from a model into safetensors plus a JSON sidecar."""
+        capture = KvCapture.from_pretrained(
+            model, layers=layers or None, max_tokens=max_tokens, seed=seed
+        )
+        path = capture.capture(prompt).save(output)
+        typer.echo(f"wrote {path}")
+
+    def generate(
+        self, model_id: str, prompt: str, max_new: int, method: str, **settings: Any
+    ) -> tuple[str, dict[str, Any]]:
+        """Generate greedily from ``prompt`` with compression enabled.
+
+        Args:
+            model_id: HF model id.
+            prompt: input text.
+            max_new: tokens to generate.
+            method: compressor name.
+            **settings: forwarded to :meth:`Compression.enable`.
+
+        Returns:
+            The decoded text and the compression stats plus ``generate_ms``.
+        """
+        from transformers import AutoModelForCausalLM, AutoTokenizer
+
+        tokenizer = AutoTokenizer.from_pretrained(model_id)
+        model = AutoModelForCausalLM.from_pretrained(model_id)
+        model.eval()
+        encoded = tokenizer(prompt, return_tensors="pt")
+        with Compression.enable(model, method, **settings) as session, torch.no_grad():
+            start = time.perf_counter()
+            output = model.generate(
+                **encoded,
+                max_new_tokens=max_new,
+                do_sample=False,
+                pad_token_id=tokenizer.eos_token_id,
+            )
+            elapsed_ms = (time.perf_counter() - start) * 1000
+            stats: dict[str, Any] = dict(session.stats.snapshot())
+        stats["generate_ms"] = elapsed_ms
+        log.debug("generated %d tokens in %.1f ms", max_new, elapsed_ms)
+        return tokenizer.decode(output[0]), stats
+
+
+app = Cli().app
 
 if __name__ == "__main__":
     app()
