@@ -1,29 +1,28 @@
-"""Joint Lagrangian allocator for JoLT.
+"""Rate-distortion allocation of Tucker ranks and residual bit-widths.
 
-Given a target byte budget ``B`` shared across all (layer group, K/V) cells,
-the allocator chooses (r_token, r_feature, bits) per cell to minimize the
-summed reconstruction error subject to the budget.
+For every cell (one layer's keys or values, shape ``(m, T, dh)``) JoLT
+chooses a token rank ``rT``, a feature rank ``rd`` and a residual width ``b``.
+The allocator minimises the summed predicted error subject to a byte budget
+``B = bytes_original / target_ratio``.
 
-The cost and error model follow the paper:
+**Cost** is exact. :class:`CostModel` counts the bytes the payload will
+actually hold: Tucker core and bases at the factor dtype, one float32 core
+scale, and the packed residual codes plus scales, using the same
+:class:`~kvfold.core.quant.IntQuantizer` formula the codec uses.
 
-* **Cost** (Eq. 1)::
+**Error** is predicted from the data. :class:`Spectrum` holds the fraction of
+energy left outside the leading ``r`` singular vectors of the token and
+feature unfoldings; ST-HOSVD's squared relative error is bounded by the sum of
+the two tails. :class:`QuantisationNoise` is the relative MSE the residual
+quantiser leaves on rotated (near-Gaussian) data, measured by running the real
+quantiser once per setting. Predicted error is
+``min(1, tail_T(rT) + tail_d(rd)) · ε²(b)`` with ``ε²(0) = 1``.
 
-    s_{g,t}(rT, rd, b) = (m·rT·rd + T·rT + dh·rd) · c
-                         + (b/8) · m · T · dh
-
-  where ``c = 2`` for fp16 factors and ``m = |g|·n_h``.
-
-* **Error** (Eq. 2)::
-
-    e_{g,t}(rT, rd, b) ≈ ε²(b) · τ_{g,t}(rT, rd)
-
-  ``τ`` is the relative Frobenius mass discarded by partial Tucker truncation
-  at (rT, rd); ``ε²(b)`` is the fraction of that mass the residual fails to
-  recover (calibrated once on a Gaussian round-trip).
-
-The Lagrangian relaxation gives ``L(λ) = Σ [e + λ·s]``, decoupled per cell,
-so each cell is solved by an exhaustive grid search and the global budget
-is met by bisection on ``λ``.
+**Search.** Each cell's candidates are pruned to the Pareto frontier of
+(cost, error). :class:`Bisect` finds the Lagrange multiplier that spends as
+much of the budget as possible; :class:`Greedy` starts from the cheapest
+candidates. Both then spend any leftover bytes on the upgrade with the best
+error reduction per byte.
 """
 
 from __future__ import annotations
@@ -31,68 +30,301 @@ from __future__ import annotations
 import logging
 import math
 from abc import ABC, abstractmethod
-from collections.abc import Sequence
-from dataclasses import dataclass, field
+from collections.abc import Iterator, Sequence
+from dataclasses import dataclass, field, replace
+from typing import ClassVar
+
+import torch
+
+from kvfold.core.quant import IntQuantizer
+from kvfold.errors import AllocatorInvalidTargetError, AllocatorNoFeasibleError
 
 __all__ = [
     "Allocator",
-    "AllocatorRegistry",
     "Bisect",
+    "CandidateGrid",
     "Cell",
+    "CostModel",
     "Greedy",
     "Pick",
     "Plan",
+    "QuantisationNoise",
+    "RankGrid",
+    "Spectrum",
 ]
 
 
 log = logging.getLogger(__name__)
 
-# ε²(b) calibration table. Default values are calibrated on a Gaussian
-# round-trip: 0 → 1 (no residual), 2 → 0.30, 4 → 0.10, 8 → 0.04.
-#
-# These are illustrative; the paper does not publish exact calibration
-# numbers. Override per-model with ``Bisect(epsilon_squared=...)``
-# to improve the allocator's accuracy on a particular architecture.
-DEFAULT_EPSILON_SQUARED = {0: 1.0, 2: 0.30, 4: 0.10, 8: 0.04}
 
-
-@dataclass
-class Cell:
-    """One (layer group, K/V) cell the allocator optimizes.
-
-    A :class:`Cell` describes the *shape* and *budget knobs* of one
-    compression target. The allocator solves one :class:`Pick`
-    decision per cell.
+@dataclass(frozen=True)
+class Spectrum:
+    """Energy tails of a cell's token and feature unfoldings.
 
     Attributes:
-        shape: ``(m, T, dh)`` — the cell's tensor shape.
+        token_tail: ``token_tail[r]`` is the fraction of energy outside the
+            top ``r`` token-mode singular vectors; length ``T + 1``.
+        feature_tail: same for the feature mode; length ``dh + 1``.
+    """
+
+    token_tail: torch.Tensor
+    feature_tail: torch.Tensor
+
+    @classmethod
+    def from_tensor(cls, x: torch.Tensor) -> Spectrum:
+        """Measure the mode spectra of ``x`` with shape ``(m, T, dh)``."""
+        m, tokens, features = x.shape
+        values = x.detach().cpu().to(torch.float64)  # MPS has no float64
+        token_unfolding = values.permute(1, 0, 2).reshape(tokens, m * features)
+        feature_unfolding = values.reshape(m * tokens, features)
+        return cls(
+            token_tail=cls.tail(cls.energies(token_unfolding), tokens),
+            feature_tail=cls.tail(cls.energies(feature_unfolding.t()), features),
+        )
+
+    @classmethod
+    def uniform(cls, tokens: int, features: int) -> Spectrum:
+        """Flat spectrum: every singular direction carries equal energy."""
+        return cls(
+            token_tail=1.0 - torch.arange(tokens + 1, dtype=torch.float64) / tokens,
+            feature_tail=1.0 - torch.arange(features + 1, dtype=torch.float64) / features,
+        )
+
+    @staticmethod
+    def energies(unfolding: torch.Tensor) -> torch.Tensor:
+        """Squared singular values of ``unfolding`` (rows = mode fibres), descending."""
+        rows, columns = unfolding.shape
+        gram = unfolding @ unfolding.t() if rows <= columns else unfolding.t() @ unfolding
+        energies: torch.Tensor = torch.linalg.eigvalsh(gram).clamp(min=0.0).flip(0)
+        return energies
+
+    @staticmethod
+    def tail(energies: torch.Tensor, length: int) -> torch.Tensor:
+        """Fraction of total energy beyond rank ``r`` for ``r = 0..length``."""
+        padded = torch.zeros(length, dtype=torch.float64)
+        count = min(length, energies.numel())
+        padded[:count] = energies[:count]
+        total = float(padded.sum())
+        if total <= 0.0:
+            return torch.zeros(length + 1, dtype=torch.float64)
+        kept = torch.cat([torch.zeros(1, dtype=torch.float64), padded.cumsum(0)])
+        return (1.0 - kept / total).clamp(min=0.0)
+
+    def truncation_error(self, r_token: torch.Tensor, r_feature: torch.Tensor) -> torch.Tensor:
+        """Predicted squared relative error of truncating to ``(r_token, r_feature)``."""
+        return (self.token_tail[r_token] + self.feature_tail[r_feature]).clamp(max=1.0)
+
+
+@dataclass(frozen=True)
+class QuantisationNoise:
+    """Relative MSE ``ε²(b)`` the residual quantiser leaves, per bit-width.
+
+    Quantisation noise depends on what is quantised. ``raw_mse`` is measured
+    on the tensor itself (truncation fraction ``t = 1``, i.e. rank ``(0, 0)``)
+    and ``relative_mse`` on the residual of a pilot truncation with fraction
+    ``pilot``. Between the two, ``log ε²`` is interpolated linearly in ``t``;
+    below ``pilot`` the residual curve applies. ``0`` bits maps to ``1``.
+
+    Attributes:
+        relative_mse: residual noise by bit-width.
+        raw_mse: whole-tensor noise by bit-width; ``None`` uses ``relative_mse``
+            everywhere.
+        pilot: predicted truncation fraction at which ``relative_mse`` was measured.
+    """
+
+    relative_mse: dict[int, float]
+    raw_mse: dict[int, float] | None = None
+    pilot: float = 0.0
+    memo: ClassVar[dict[tuple[tuple[int, ...], bool, bool, int | None], QuantisationNoise]] = {}
+
+    @classmethod
+    def calibrate(
+        cls,
+        bits: Sequence[int],
+        *,
+        symmetric: bool = True,
+        per_channel: bool = True,
+        group_size: int | None = None,
+    ) -> QuantisationNoise:
+        """Measure ``ε²(b)`` by quantising a fixed Gaussian sample (memoised)."""
+        key = (tuple(sorted(set(bits))), symmetric, per_channel, group_size)
+        cached = cls.memo.get(key)
+        if cached is not None:
+            return cached
+        generator = torch.Generator().manual_seed(0)
+        sample = torch.randn(4096, 128, generator=generator)
+        energy = float((sample * sample).sum())
+        relative_mse = {0: 1.0}
+        for width in key[0]:
+            if width == 0:
+                continue
+            quantizer = IntQuantizer(
+                bits=width, symmetric=symmetric, per_channel=per_channel, group_size=group_size
+            )
+            restored = quantizer.dequantize(quantizer.quantize(sample))
+            relative_mse[width] = float(((sample - restored) ** 2).sum()) / energy
+        noise = cls(relative_mse=relative_mse)
+        cls.memo[key] = noise
+        log.info("calibrated quantisation noise %s", relative_mse)
+        return noise
+
+    @classmethod
+    def measure(
+        cls,
+        raw: dict[int, tuple[torch.Tensor, torch.Tensor]],
+        residual: dict[int, tuple[torch.Tensor, torch.Tensor]],
+        pilot: float,
+    ) -> QuantisationNoise:
+        """Build from measured ``(original, reconstruction)`` pairs per bit-width."""
+        return cls(
+            relative_mse=cls.relative(residual),
+            raw_mse=cls.relative(raw),
+            pilot=min(max(pilot, 0.0), 1.0),
+        )
+
+    @staticmethod
+    def relative(pairs: dict[int, tuple[torch.Tensor, torch.Tensor]]) -> dict[int, float]:
+        """Relative squared error of each ``(original, reconstruction)`` pair."""
+        table = {0: 1.0}
+        for width, (source, restored) in pairs.items():
+            energy = float(source.double().square().sum())
+            error = float((source.double() - restored.double()).square().sum())
+            table[width] = min(1.0, error / energy) if energy > 0.0 else 0.0
+        return table
+
+    @staticmethod
+    def lookup(curve: dict[int, float], bits: torch.Tensor) -> torch.Tensor:
+        """Vectorised ``curve[bits]``."""
+        table = torch.zeros(max(curve) + 1, dtype=torch.float64)
+        for width, value in curve.items():
+            table[width] = value
+        return table[bits]
+
+    def of(self, bits: torch.Tensor, truncation: torch.Tensor | None = None) -> torch.Tensor:
+        """``ε²`` per candidate at predicted truncation fractions ``truncation``."""
+        residual = self.lookup(self.relative_mse, bits)
+        if truncation is None or self.raw_mse is None:
+            return residual
+        raw = self.lookup(self.raw_mse, bits)
+        if self.pilot >= 1.0:
+            return raw
+        weight = ((truncation - self.pilot) / (1.0 - self.pilot)).clamp(0.0, 1.0)
+        floor = torch.finfo(torch.float64).tiny
+        return torch.exp(
+            weight * raw.clamp(min=floor).log() + (1 - weight) * residual.clamp(min=floor).log()
+        )
+
+
+@dataclass(frozen=True)
+class CostModel:
+    """Exact payload byte counts for JoLT candidates.
+
+    Attributes:
+        element_bytes: bytes per element of the uncompressed input.
+        factor_bytes: bytes per stored Tucker factor element.
+        symmetric: residual quantiser symmetry.
+        per_channel: residual quantiser per-channel scales.
+        group_size: residual quantiser group size.
+    """
+
+    element_bytes: int
+    factor_bytes: int
+    symmetric: bool = True
+    per_channel: bool = True
+    group_size: int | None = None
+
+    core_scale_bytes: ClassVar[int] = 4
+
+    def original(self, shape: tuple[int, int, int]) -> int:
+        """Bytes of the uncompressed cell."""
+        m, tokens, features = shape
+        return m * tokens * features * self.element_bytes
+
+    def factors(
+        self, shape: tuple[int, int, int], r_token: torch.Tensor, r_feature: torch.Tensor
+    ) -> torch.Tensor:
+        """Bytes of the Tucker core, bases and core scale (nothing at rank ``(0, 0)``)."""
+        m, tokens, features = shape
+        scalars = m * r_token * r_feature + tokens * r_token + features * r_feature
+        stored = scalars * self.factor_bytes + self.core_scale_bytes
+        return torch.where(r_token * r_feature > 0, stored, torch.zeros_like(stored))
+
+    def residual(self, shape: tuple[int, int, int], bits: int) -> int:
+        """Bytes of a ``bits``-wide residual (``0`` when ``bits == 0``)."""
+        if bits == 0:
+            return 0
+        m, tokens, features = shape
+        quantizer = IntQuantizer(
+            bits=bits,
+            symmetric=self.symmetric,
+            per_channel=self.per_channel,
+            group_size=self.group_size,
+        )
+        return quantizer.stored_bytes(m * tokens, features)
+
+
+@dataclass(frozen=True)
+class RankGrid:
+    """Candidate ranks: every rank up to ``dense``, then geometric steps.
+
+    Attributes:
+        dense: ranks ``1..dense`` are all candidates.
+        growth: multiplicative step above ``dense``.
+        factored: if ``False`` there are no factored candidates, only the
+            residual-only rank ``(0, 0)``.
+    """
+
+    dense: int = 32
+    growth: float = 1.125
+    factored: bool = True
+
+    def ranks(self, limit: int) -> list[int]:
+        """Candidate ranks in ``[1, limit]``, always including ``limit`` (none if unfactored)."""
+        if not self.factored:
+            return []
+        ranks = list(range(1, min(limit, self.dense) + 1))
+        value = float(self.dense)
+        while value < limit:
+            value = max(value * self.growth, value + 1)
+            ranks.append(min(limit, math.ceil(value)))
+        return sorted(set(ranks))
+
+
+@dataclass(frozen=True)
+class Cell:
+    """One allocation target: a layer's keys or values.
+
+    Attributes:
+        shape: ``(m, T, dh)``.
         kind: ``"key"`` or ``"value"`` (informational).
-        layer_group: layer-group index (used by per-group allocators).
-        epsilon_squared: per-cell ``ε²(b)`` calibration (defaults to global
-            if ``None``).
-        candidate_bits: residual bit-widths to consider.
-        candidate_token_ranks: optional override for the search grid. By
-            default the allocator uses all integer ranks from 1 to T.
+        spectrum: measured mode spectra; a uniform spectrum when ``None``.
+        bits: residual widths this cell may use.
+        noise: noise measured on this cell; the allocator's shared model
+            when ``None``.
+        energy: ``‖X‖²`` of the cell. Allocators minimise total distortion
+            ``Σ error · energy``, so a high-energy cell (keys, typically)
+            gets more bytes than a quiet one.
     """
 
     shape: tuple[int, int, int]
     kind: str = "key"
-    layer_group: int = 0
-    epsilon_squared: dict[int, float] | None = None
-    candidate_bits: tuple[int, ...] = (0, 2, 4, 8)
-    candidate_token_ranks: tuple[int, ...] | None = None
+    spectrum: Spectrum | None = None
+    bits: tuple[int, ...] = (0, 2, 4, 8)
+    noise: QuantisationNoise | None = None
+    energy: float = 1.0
 
 
-@dataclass
+@dataclass(frozen=True)
 class Pick:
-    """Per-cell allocation chosen by the optimizer.
+    """Allocation chosen for one cell.
 
     Attributes:
         r_token: token-mode rank.
         r_feature: feature-mode rank.
-        bits: residual bit-width.
-        cost_bytes: bytes consumed by this cell.
-        error: estimated reconstruction error contribution.
+        bits: residual width.
+        cost_bytes: exact payload bytes.
+        error: predicted squared relative error.
+        energy: the cell's ``‖X‖²``.
     """
 
     r_token: int
@@ -100,613 +332,281 @@ class Pick:
     bits: int
     cost_bytes: int
     error: float
+    energy: float = 1.0
+
+
+@dataclass(frozen=True)
+class CandidateGrid:
+    """Pareto frontier of one cell's candidates, sorted by increasing cost.
+
+    Attributes:
+        r_token: token ranks.
+        r_feature: feature ranks.
+        bits: residual widths.
+        cost: exact bytes (increasing).
+        error: predicted squared relative error (strictly decreasing).
+        energy: the cell's ``‖X‖²``.
+    """
+
+    r_token: torch.Tensor
+    r_feature: torch.Tensor
+    bits: torch.Tensor
+    cost: torch.Tensor
+    error: torch.Tensor
+    energy: float = 1.0
 
     @property
-    def tuple(self) -> tuple[int, int, int]:
-        """``(r_token, r_feature, bits)`` triple — convenient for dict keys."""
-        return (self.r_token, self.r_feature, self.bits)
+    def distortion(self) -> torch.Tensor:
+        """Predicted absolute squared error, the quantity allocators minimise."""
+        return self.error * self.energy
+
+    @classmethod
+    def build(
+        cls, cell: Cell, cost: CostModel, noise: QuantisationNoise, grid: RankGrid
+    ) -> CandidateGrid:
+        """Enumerate every candidate for ``cell`` and keep the Pareto frontier."""
+        _, tokens, features = cell.shape
+        spectrum = cell.spectrum or Spectrum.uniform(tokens, features)
+        token_ranks = torch.tensor(grid.ranks(tokens), dtype=torch.int64)
+        feature_ranks = torch.tensor(grid.ranks(features), dtype=torch.int64)
+        widths = torch.tensor(sorted(set(cell.bits)), dtype=torch.int64)
+        mesh = torch.meshgrid(token_ranks, feature_ranks, widths, indexing="ij")
+        r_token, r_feature, bits = (axis.flatten() for axis in mesh)
+        # PartialTucker caps r_feature at m·T and r_token at m·r_feature; larger
+        # requests would be charged for factors that are never stored.
+        heads = cell.shape[0]
+        valid = (r_feature <= heads * tokens) & (r_token <= heads * r_feature)
+        r_token, r_feature, bits = r_token[valid], r_feature[valid], bits[valid]
+        # Rank (0, 0) is the residual quantiser alone, so JoLT's candidate set
+        # contains plain integer quantisation and can never lose to it.
+        quantised = widths[widths > 0]
+        none = torch.zeros_like(quantised)
+        r_token = torch.cat([none, r_token])
+        r_feature = torch.cat([none, r_feature])
+        bits = torch.cat([quantised, bits])
+        residual_bytes = torch.tensor(
+            [cost.residual(cell.shape, int(width)) for width in widths], dtype=torch.int64
+        )
+        total = (
+            cost.factors(cell.shape, r_token, r_feature)
+            + residual_bytes[torch.searchsorted(widths, bits)]
+        )
+        truncation = spectrum.truncation_error(r_token, r_feature)
+        error = truncation * (cell.noise or noise).of(bits, truncation)
+        return cls.frontier(r_token, r_feature, bits, total, error, cell.energy)
+
+    @classmethod
+    def frontier(
+        cls,
+        r_token: torch.Tensor,
+        r_feature: torch.Tensor,
+        bits: torch.Tensor,
+        cost: torch.Tensor,
+        error: torch.Tensor,
+        energy: float = 1.0,
+    ) -> CandidateGrid:
+        """Keep candidates that strictly improve on every cheaper candidate's error."""
+        by_error = torch.argsort(error, stable=True)
+        order = by_error[torch.argsort(cost[by_error], stable=True)]
+        sorted_error = error[order]
+        running = torch.cummin(sorted_error, dim=0).values
+        previous = torch.cat([torch.full((1,), math.inf, dtype=running.dtype), running[:-1]])
+        keep = order[sorted_error < previous]
+        return cls(
+            r_token=r_token[keep],
+            r_feature=r_feature[keep],
+            bits=bits[keep],
+            cost=cost[keep],
+            error=error[keep],
+            energy=energy,
+        )
+
+    def pick(self, index: int) -> Pick:
+        """Materialise the candidate at ``index``."""
+        return Pick(
+            r_token=int(self.r_token[index]),
+            r_feature=int(self.r_feature[index]),
+            bits=int(self.bits[index]),
+            cost_bytes=int(self.cost[index]),
+            error=float(self.error[index]),
+            energy=self.energy,
+        )
 
 
-class Allocator(ABC):
-    """Strategy for byte-budget allocation across (layer group, K/V) cells."""
-
-    @abstractmethod
-    def optimize(self, cells: Sequence[Cell]) -> Plan:
-        """Choose an allocation for each candidate cell."""
-        raise NotImplementedError
-
-
-class AllocatorRegistry:
-    """Registry of :class:`Allocator` strategies."""
-
-    def __init__(self) -> None:
-        self.entries: dict[str, type[Allocator]] = {}
-
-    def register(self, name: str, cls: type[Allocator]) -> type[Allocator]:
-        """Register an allocator class under ``name``."""
-        if not issubclass(cls, Allocator):
-            raise TypeError(f"{cls.__name__} must inherit from Allocator")
-        self.entries[name] = cls
-        return cls
-
-    def resolve(self, name: str) -> type[Allocator]:
-        """Return the allocator class registered under ``name``."""
-        try:
-            return self.entries[name]
-        except KeyError:
-            raise KeyError(f"unknown allocator {name!r}; available: {list(self.entries)}") from None
-
-
-@dataclass
+@dataclass(frozen=True)
 class Plan:
-    """Output of :meth:`Bisect.optimize`."""
+    """Allocation for a set of cells.
+
+    Attributes:
+        allocations: one :class:`Pick` per cell, in input order.
+        total_bytes: exact bytes of all picks.
+        target_bytes: the budget.
+        original_bytes: uncompressed bytes of all cells.
+        target_ratio: requested compression ratio.
+        lambda_star: Lagrange multiplier used (``0.0`` for :class:`Greedy`).
+    """
 
     allocations: list[Pick] = field(default_factory=list)
     total_bytes: int = 0
     target_bytes: int = 0
-    achieved_ratio: float = 1.0
+    original_bytes: int = 0
     target_ratio: float = 1.0
     lambda_star: float = 0.0
 
-    def __iter__(self):
+    @property
+    def achieved_ratio(self) -> float:
+        """``original_bytes / total_bytes`` (``1.0`` when empty)."""
+        return self.original_bytes / self.total_bytes if self.total_bytes else 1.0
+
+    @property
+    def predicted_error(self) -> float:
+        """Predicted squared relative error over all cells together."""
+        energy = sum(pick.energy for pick in self.allocations)
+        if energy <= 0.0:
+            return 0.0
+        return sum(pick.error * pick.energy for pick in self.allocations) / energy
+
+    def __iter__(self) -> Iterator[Pick]:
+        """Iterate over the per-cell picks."""
         return iter(self.allocations)
 
     def __len__(self) -> int:
+        """Number of cells allocated."""
         return len(self.allocations)
 
-    def validate(self, tolerance: float = 0.05) -> None:
-        """Raise :class:`AllocatorNoFeasibleError` if the plan overshoots the budget.
 
-        A plan is valid when ``achieved_ratio >= target_ratio * (1 - tolerance)``
-        and ``total_bytes <= target_bytes * (1 + tolerance)``.
+@dataclass(frozen=True)
+class Allocator(ABC):
+    """Chooses one candidate per cell under a shared byte budget.
+
+    Attributes:
+        target_ratio: requested ``bytes_original / bytes_compressed``.
+        grid: candidate rank grid.
+    """
+
+    target_ratio: float
+    grid: RankGrid = field(default_factory=RankGrid)
+
+    def __post_init__(self) -> None:
+        """Reject ratios that cannot compress."""
+        if self.target_ratio <= 1.0:
+            raise AllocatorInvalidTargetError(self.target_ratio, minimum=1.0)
+
+    def optimize(self, cells: Sequence[Cell], cost: CostModel, noise: QuantisationNoise) -> Plan:
+        """Allocate ranks and widths for ``cells`` within the budget.
+
+        Raises:
+            AllocatorNoFeasibleError: if even the cheapest candidates exceed
+                the budget.
         """
-        from kvfold.errors import AllocatorNoFeasibleError
-
-        if self.target_ratio > 1.0 and self.achieved_ratio < self.target_ratio * (1.0 - tolerance):
+        if not cells:
+            return Plan(target_ratio=self.target_ratio)
+        # Energies as fractions of the total keep distortion in [0, 1], so the
+        # Lagrange multiplier's search range is independent of tensor scale.
+        energy = sum(cell.energy for cell in cells)
+        cells = [
+            replace(cell, energy=cell.energy / energy if energy > 0.0 else 1.0 / len(cells))
+            for cell in cells
+        ]
+        grids = [CandidateGrid.build(cell, cost, noise, self.grid) for cell in cells]
+        if any(grid.cost.numel() == 0 for grid in grids):
+            raise AllocatorNoFeasibleError(target_ratio=self.target_ratio, achieved_ratio=1.0)
+        original = sum(cost.original(cell.shape) for cell in cells)
+        # Relative 1e-9 slack: a ratio computed as ``original / bytes`` must
+        # admit exactly ``bytes`` despite floating-point rounding.
+        budget = math.floor(original / self.target_ratio * (1 + 1e-9))
+        cheapest = sum(int(grid.cost[0]) for grid in grids)
+        if cheapest > budget:
             raise AllocatorNoFeasibleError(
-                target_ratio=self.target_ratio,
-                achieved_ratio=self.achieved_ratio,
+                target_ratio=self.target_ratio, achieved_ratio=original / cheapest
             )
+        start, multiplier = self.initial(grids, budget)
+        chosen = self.fill(grids, start, budget)
+        picks = [grid.pick(index) for grid, index in zip(grids, chosen, strict=True)]
+        plan = Plan(
+            allocations=picks,
+            total_bytes=sum(pick.cost_bytes for pick in picks),
+            target_bytes=budget,
+            original_bytes=original,
+            target_ratio=self.target_ratio,
+            lambda_star=multiplier,
+        )
+        log.debug(
+            "%s plan: target=%.3f achieved=%.3f error=%.4e picks=%s",
+            type(self).__name__,
+            self.target_ratio,
+            plan.achieved_ratio,
+            plan.predicted_error,
+            [(pick.r_token, pick.r_feature, pick.bits) for pick in picks],
+        )
+        return plan
+
+    @abstractmethod
+    def initial(self, grids: Sequence[CandidateGrid], budget: int) -> tuple[list[int], float]:
+        """Return a feasible starting index per grid and the multiplier used."""
+
+    @staticmethod
+    def fill(grids: Sequence[CandidateGrid], chosen: list[int], budget: int) -> list[int]:
+        """Spend leftover bytes on the upgrade with the best error drop per byte."""
+        chosen = list(chosen)
+        total = sum(int(grid.cost[index]) for grid, index in zip(grids, chosen, strict=True))
+        while True:
+            best_gain, best_cell, best_index = 0.0, -1, -1
+            for cell, (grid, index) in enumerate(zip(grids, chosen, strict=True)):
+                extra = grid.cost - grid.cost[index]
+                drop = grid.distortion[index] - grid.distortion
+                usable = (extra > 0) & (extra <= budget - total) & (drop > 0)
+                if not bool(usable.any()):
+                    continue
+                gains = torch.where(usable, drop / extra.to(torch.float64), torch.zeros_like(drop))
+                candidate = int(torch.argmax(gains))
+                if float(gains[candidate]) > best_gain:
+                    best_gain, best_cell, best_index = float(gains[candidate]), cell, candidate
+            if best_cell < 0:
+                return chosen
+            grid = grids[best_cell]
+            total += int(grid.cost[best_index] - grid.cost[chosen[best_cell]])
+            chosen[best_cell] = best_index
 
 
+@dataclass(frozen=True)
 class Bisect(Allocator):
-    """Per-(layer group, K/V) Lagrangian allocator.
+    """Lagrangian allocator: bisect ``λ`` so ``Σ argmin(error + λ·cost)`` fits the budget.
 
-    The allocator solves the global optimisation problem from the paper
-    (Eq. 3): minimise the summed reconstruction error subject to a
-    byte budget. The Lagrangian relaxation (Eq. 4) decouples across
-    cells, so each cell is solved independently and a single ``λ`` is
-    found by bisection.
-
-    Args:
-        target_ratio: target compression ratio (e.g. ``3.0`` for 3×).
-        epsilon_squared: mapping ``bits → ε²`` used in the error model
-            (Eq. 2). Defaults to a Gaussian round-trip calibration.
-        factor_dtype_bytes: bytes per scalar in the Tucker core and bases
-            (default 2 for fp16).
-        max_token_rank: optional cap on token rank to keep the grid search
-            tractable on very long contexts.
-        bits_grid: residual bit-widths considered. Defaults to ``(0, 2, 4, 8)``
-            which matches the paper's grid.
+    Attributes:
+        iterations: bisection steps over ``log10 λ ∈ [-24, 6]``.
     """
 
-    def __init__(
-        self,
-        target_ratio: float,
-        *,
-        epsilon_squared: dict[int, float] | None = None,
-        factor_dtype_bytes: int = 2,
-        element_size_bytes: int = 2,
-        max_token_rank: int = 512,
-        bits_grid: tuple[int, ...] = (0, 2, 4, 8),
-    ) -> None:
-        if target_ratio <= 1.0:
-            raise ValueError(f"target_ratio must be > 1.0, got {target_ratio}")
-        self.target_ratio = float(target_ratio)
-        self.epsilon_squared = dict(epsilon_squared or DEFAULT_EPSILON_SQUARED)
-        self.factor_dtype_bytes = int(factor_dtype_bytes)
-        self.element_size_bytes = int(element_size_bytes)
-        self.max_token_rank = int(max_token_rank)
-        self.bits_grid = tuple(bits_grid)
+    iterations: int = 80
 
-    # ------------------------------------------------------------------
-    # Public
-    # ------------------------------------------------------------------
-
-    def optimize(
-        self,
-        cells: Sequence[Cell],
-        *,
-        tau_table: dict[int, list[float]] | None = None,
-        original_bytes: int | None = None,
-    ) -> Plan:
-        """Allocate ranks and bits across cells to hit the target ratio.
-
-        Algorithm (paper §4.2):
-
-            1. For each cell, build the discrete ``(rT, rd, b)`` candidate
-               grid using Eq. 1 (cost) and Eq. 2 (error).
-            2. Scan a logspace of Lagrange multipliers ``λ ∈ [1e-12, 1e+6]``,
-               picking the per-cell argmin of ``error + λ · cost`` at each.
-               Use log-space distance to the target ratio for ranking.
-            3. Refine the bracket around the best ``λ`` with bisection
-               (60 outer + 40 bisection steps) until the achieved ratio
-               is within the log-distance winner.
-
-        Args:
-            cells: list of cells to allocate.
-            tau_table: optional precomputed ``τ(rT, rd)`` lookup table per
-                cell index. Each entry maps ``(rT, rd)`` to a relative
-                Frobenius tail mass. If absent, a simple monotone model is
-                used as a stand-in (``max(1 - rT/T, 1 - rd/d)``).
-            original_bytes: total uncompressed bytes. Defaults to summing
-                ``Π cell.bytes_original()``.
-
-        Returns:
-            :class:`Plan` whose ``total_bytes`` is within
-            rounding of the target. ``achieved_ratio`` may slightly
-            overshoot because the cost grid is discrete.
-
-        Notes:
-            ``lambda_star`` is reported for diagnostics but is not used
-            by :class:`JoLTCompressor` at decompress time.
-        """
-        if not cells:
-            return Plan(
-                allocations=[],
-                total_bytes=0,
-                target_bytes=0,
-                achieved_ratio=1.0,
-                target_ratio=self.target_ratio,
-            )
-
-        if original_bytes is None:
-            original_bytes = sum(bytes_original(c.shape, self.element_size_bytes) for c in cells)
-        target_bytes = max(1, round(original_bytes / self.target_ratio))
-
-        # Per-cell candidate grid: (rT, rd, b).
-        per_cell_grid: list[list[Pick]] = []
-        original_per_cell: list[int] = []
-        for idx, cell in enumerate(cells):
-            original_per_cell.append(bytes_original(cell.shape, self.element_size_bytes))
-            grid = self.build_cell_grid(cell, tau_table, idx)
-            per_cell_grid.append(grid)
-            log.debug(
-                "allocator: cell %d (%s, shape=%s) grid_size=%d",
-                idx,
-                cell.kind,
-                cell.shape,
-                len(grid),
-            )
-
-        # Coarse log-space scan to find a λ that puts cost close to target,
-        # then refine with bisection. We track all candidate (λ, allocation)
-        # pairs along the way and pick the one whose *achieved ratio* is
-        # closest to the target ratio in log space (this gives a tighter
-        # match in compression ratio than absolute byte distance, because
-        # the cost grid is discrete and jumps).
-        candidates: list[tuple[float, int, list[Pick], float]] = []
-        # Dense logspace scan.
-        log_lambdas = [-12 + 0.1 * i for i in range(180)]  # 1e-12 .. 1e+6
-        for log_lam in log_lambdas:
-            lam = 10.0**log_lam
-            cand = self.argmin_per_cell(per_cell_grid, lam)
-            total = sum(a.cost_bytes for a in cand)
-            if total <= 0:
-                continue
-            achieved = original_bytes / total
-            # Log-ratio distance to target.
-            score = abs(math.log(achieved) - math.log(self.target_ratio))
-            candidates.append((score, total, cand, lam))
-
-        candidates.sort(key=lambda c: c[0])
-        _, _best_total, best_cand, best_lam = candidates[0]
-
-        # Refine with bisection around the closest candidate.
-        lo = best_lam / 10 if best_lam > 0 else 1e-12
-        hi = best_lam * 10 if best_lam > 0 else 1e-6
-        cand_lo = self.argmin_per_cell(per_cell_grid, lo)
-        cand_hi = self.argmin_per_cell(per_cell_grid, hi)
-        cost_lo = sum(a.cost_bytes for a in cand_lo)
-        cost_hi = sum(a.cost_bytes for a in cand_hi)
-        if cost_lo > cost_hi:
-            lo, hi = hi, lo
-            cost_lo, cost_hi = cost_hi, cost_lo
-            cand_lo, cand_hi = cand_hi, cand_lo
-
-        # Bracket target_bytes with lo/hi.
-        for _ in range(60):
-            if cost_lo > target_bytes and cost_hi < target_bytes:
-                break
-            if cost_lo < target_bytes:
-                lo /= 10
-                cand_lo = self.argmin_per_cell(per_cell_grid, lo)
-                cost_lo = sum(a.cost_bytes for a in cand_lo)
-            elif cost_hi > target_bytes:
-                hi *= 10
-                cand_hi = self.argmin_per_cell(per_cell_grid, hi)
-                cost_hi = sum(a.cost_bytes for a in cand_hi)
+    def initial(self, grids: Sequence[CandidateGrid], budget: int) -> tuple[list[int], float]:
+        """Find the smallest ``λ`` whose per-cell minimisers fit within ``budget``."""
+        low, high = -24.0, 6.0
+        best = [0] * len(grids)
+        best_lambda = 10.0**high
+        for _ in range(self.iterations):
+            middle = (low + high) / 2
+            indices = self.minimisers(grids, 10.0**middle)
+            total = sum(int(grid.cost[i]) for grid, i in zip(grids, indices, strict=True))
+            if total <= budget:
+                best, best_lambda, high = indices, 10.0**middle, middle
             else:
-                break
+                low = middle
+        return best, best_lambda
 
-        for _ in range(40):
-            mid = (lo + hi) / 2
-            cand_mid = self.argmin_per_cell(per_cell_grid, mid)
-            cost_mid = sum(a.cost_bytes for a in cand_mid)
-            if cost_mid > target_bytes:
-                lo, cost_lo = mid, cost_mid
-            else:
-                hi, cost_hi = mid, cost_mid
-
-        cand_mid = self.argmin_per_cell(per_cell_grid, (lo + hi) / 2)
-        cost_mid = sum(a.cost_bytes for a in cand_mid)
-        if cost_mid > 0:
-            achieved_mid = original_bytes / cost_mid
-            score_mid = abs(math.log(achieved_mid) - math.log(self.target_ratio))
-            if score_mid < candidates[0][0]:
-                best_cand = cand_mid
-                best_lam = (lo + hi) / 2
-
-        return self.make_result(best_cand, original_per_cell, target_bytes, best_lam)
-
-    # ------------------------------------------------------------------
-    # Internals
-    # ------------------------------------------------------------------
-
-    def build_cell_grid(
-        self,
-        cell: Cell,
-        tau_table: dict[int, list[float]] | None,
-        idx: int,
-    ) -> list[Pick]:
-        """Enumerate the ``(r_token, r_feature, bits)`` candidates for one cell.
-
-        Cost is Eq. 1::
-
-            cost(rT, rd, b) = (m·rT·rd + T·rT + dh·rd) · c
-                            + (b/8) · m · T · dh
-
-        Error is Eq. 2::
-
-            error(rT, rd, b) = ε²(b) · τ(rT, rd)
-
-        Args:
-            cell: target cell.
-            tau_table: optional precomputed ``τ(rT, rd)`` lookup.
-            idx: cell index used to key into ``tau_table``.
-
-        Returns:
-            All candidate :class:`Pick` objects for this cell.
-        """
-        m, t, d = cell.shape
-        c_bytes = self.factor_dtype_bytes
-        eps = cell.epsilon_squared or self.epsilon_squared
-        bits_grid = self.bits_grid
-
-        # Feature ranks: search over the full range.
-        candidate_rd = candidate_feature_ranks(d)
-
-        # Token ranks: cap at min(T, max_token_rank) and step.
-        if cell.candidate_token_ranks is not None:
-            candidate_rt = sorted({int(r) for r in cell.candidate_token_ranks})
-        else:
-            rt_max = min(t, self.max_token_rank)
-            candidate_rt = candidate_token_ranks(rt_max)
-
-        grid: list[Pick] = []
-        for candidate_token_rank in candidate_rt:
-            for candidate_feature_rank in candidate_rd:
-                rt = min(candidate_token_rank, t)
-                rd = min(candidate_feature_rank, d)
-                # Cost in scalars: tucker core + tucker bases.
-                tucker_scalars = m * rt * rd + t * rt + d * rd
-                tucker_bytes = tucker_scalars * c_bytes
-                # Tail mass for this (rT, rd). The simple model is
-                # max(1 - rT/T, 1 - rd/d); if tau_table is provided,
-                # use the empirical lookup.
-                tau = self.tau_error(tau_table, idx, rt, rd, t, d)
-                for b in bits_grid:
-                    residual_bytes = (b // 8) * m * t * d
-                    cost = tucker_bytes + residual_bytes
-                    eps_b = eps.get(b, 1.0)
-                    error = eps_b * tau
-                    grid.append(
-                        Pick(
-                            r_token=rt,
-                            r_feature=rd,
-                            bits=b,
-                            cost_bytes=cost,
-                            error=error,
-                        )
-                    )
-        return grid
-
-    def tau_error(
-        self,
-        tau_table: dict[int, list[float]] | None,
-        idx: int,
-        rt: int,
-        rd: int,
-        t: int,
-        d: int,
-    ) -> float:
-        """Relative Frobenius tail mass ``τ(rT, rd)`` for a cell.
-
-        Default model: ``τ = max(1 - rT/T, 1 - rd/d)`` — the worst-case
-        truncation across the two modes. This is monotone in both ranks,
-        equals zero only when both modes are full, and is positive whenever
-        *any* truncation happens (so the residual budget is meaningful).
-
-        The paper notes that the simple product ``(1 - rT/T) * (1 - rd/d)``
-        is wrong because it returns zero when only one mode is truncated.
-        The max-of-terms form matches the empirical behaviour of real
-        KV cache spectra.
-
-        Replace with a precomputed lookup (``tau_table[idx]`` indexed by
-        ``rt * d + rd``) when calibration data is available.
-        """
-        if tau_table is not None and idx in tau_table:
-            try:
-                return float(tau_table[idx][rt * d + rd])
-            except (IndexError, TypeError):
-                pass
-        rt_frac = 1.0 - rt / max(t, 1)
-        rd_frac = 1.0 - rd / max(d, 1)
-        return max(0.0, rt_frac, rd_frac)
-
-    def argmin_per_cell(
-        self,
-        per_cell_grid: list[list[Pick]],
-        lam: float,
-    ) -> list[Pick]:
-        """Per-cell minimizer of ``error + λ · cost``.
-
-        Args:
-            per_cell_grid: per-cell list of :class:`Pick` candidates.
-            lam: Lagrange multiplier.
-
-        Returns:
-            The chosen :class:`Pick` per cell.
-        """
-        result = []
-        for grid in per_cell_grid:
-            best = grid[0]
-            best_obj = grid[0].error + lam * grid[0].cost_bytes
-            for a in grid[1:]:
-                obj = a.error + lam * a.cost_bytes
-                if obj < best_obj:
-                    best = a
-                    best_obj = obj
-            result.append(best)
-        return result
-
-    def make_result(
-        self,
-        allocations: list[Pick],
-        original_per_cell: list[int],
-        target_bytes: int,
-        lam_star: float = 0.0,
-    ) -> Plan:
-        """Build an :class:`Plan` from a candidate allocation.
-
-        Args:
-            allocations: chosen allocation per cell.
-            original_per_cell: original byte count per cell (for ratio).
-            target_bytes: budget ``B`` the optimiser was aiming at.
-            lam_star: the Lagrange multiplier found.
-
-        Returns:
-            An :class:`Plan` with the achieved ratio
-            ``original / total`` computed; if ``total`` is zero the
-            achieved ratio collapses to ``1.0`` (no compression).
-        """
-        total = sum(a.cost_bytes for a in allocations)
-        original = sum(original_per_cell)
-        achieved = original / total if total > 0 else 1.0
-        return Plan(
-            allocations=allocations,
-            total_bytes=total,
-            target_bytes=target_bytes,
-            achieved_ratio=achieved,
-            target_ratio=self.target_ratio,
-            lambda_star=lam_star,
-        )
+    @staticmethod
+    def minimisers(grids: Sequence[CandidateGrid], multiplier: float) -> list[int]:
+        """Per-grid index minimising ``error + multiplier · cost``."""
+        return [
+            int(torch.argmin(grid.distortion + multiplier * grid.cost.to(torch.float64)))
+            for grid in grids
+        ]
 
 
-# ---------------------------------------------------------------------------
-# Greedy baseline
-# ---------------------------------------------------------------------------
-
-
+@dataclass(frozen=True)
 class Greedy(Allocator):
-    """Greedy baseline that picks (rT, rd, b) per cell by error reduction / byte.
+    """Marginal-gain allocator starting from every cell's cheapest candidate."""
 
-    For ablation: this is what the paper calls "greedy" — no Lagrangian
-    multiplier, no global rebalancing. It picks the cell that offers the
-    largest error reduction per additional byte, applies the change,
-    repeats until the budget is exhausted.
-    """
-
-    def __init__(
-        self,
-        target_ratio: float,
-        *,
-        factor_dtype_bytes: int = 2,
-        element_size_bytes: int = 2,
-        max_token_rank: int = 512,
-        bits_grid: tuple[int, ...] = (0, 2, 4, 8),
-    ) -> None:
-        self.target_ratio = float(target_ratio)
-        self.factor_dtype_bytes = int(factor_dtype_bytes)
-        self.element_size_bytes = int(element_size_bytes)
-        self.max_token_rank = int(max_token_rank)
-        self.bits_grid = tuple(bits_grid)
-
-    def optimize(self, cells: Sequence[Cell]) -> Plan:
-        """Greedy ablation: pick the highest "error reduction per byte" move.
-
-        No Lagrangian, no global budget-balancing. At each step we
-        evaluate three candidate moves per cell (double the bits, raise
-        feature rank by one, raise token rank by one), pick the
-        largest ``Δerror / Δbytes`` ratio, and apply it. Stops when the
-        budget is met or no improving move is found.
-
-        Args:
-            cells: cells to allocate.
-
-        Returns:
-            An :class:`Plan` whose ``lambda_star`` is always
-            ``0.0`` (greedy doesn't use a multiplier).
-        """
-        if not cells:
-            return Plan(
-                allocations=[],
-                total_bytes=0,
-                target_bytes=0,
-                achieved_ratio=1.0,
-                target_ratio=self.target_ratio,
-            )
-        original = sum(bytes_original(c.shape, self.element_size_bytes) for c in cells)
-        target = max(1, round(original / self.target_ratio))
-        # Initial: largest rank, no bits.
-        current: list[Pick] = []
-        for cell in cells:
-            m, t, d = cell.shape
-            rT = min(t, self.max_token_rank)
-            rD = d
-            cost = (m * rT * rD + t * rT + d * rD) * self.factor_dtype_bytes
-            current.append(Pick(r_token=rT, r_feature=rD, bits=0, cost_bytes=cost, error=0.0))
-
-        def total_cost() -> int:
-            # Capture the current cell allocations' total bytes.
-            return sum(a.cost_bytes for a in current)
-
-        # Greedy loop.
-        while total_cost() > target:
-            best_idx = -1
-            best_gain = -1.0
-            for i, cell in enumerate(cells):
-                m, t, d = cell.shape
-                a = current[i]
-                # Try doubling bits, increasing ranks one at a time.
-                if a.bits < max(self.bits_grid):
-                    next_b = next(b for b in self.bits_grid if b > a.bits)
-                    added = (next_b // 8) * m * t * d
-                    new_err = 0.05 * next_b
-                    gain = (a.error - new_err) / max(1, added)
-                    if gain > best_gain and total_cost() + added <= target:
-                        best_gain = gain
-                        best_idx = i
-                if a.r_feature < d:
-                    added = (m * a.r_token + d) * self.factor_dtype_bytes
-                    gain = 0.001 / max(1, added)
-                    if gain > best_gain and total_cost() + added <= target:
-                        best_gain = gain
-                        best_idx = i
-                if a.r_token < min(t, self.max_token_rank):
-                    added = (m * a.r_feature + t) * self.factor_dtype_bytes
-                    gain = 0.0005 / max(1, added)
-                    if gain > best_gain and total_cost() + added <= target:
-                        best_gain = gain
-                        best_idx = i
-            if best_idx < 0:
-                break  # cannot improve
-            # Apply the best change.
-            m, t, d = cells[best_idx].shape
-            a = current[best_idx]
-            if a.bits < max(self.bits_grid):
-                next_b = next(b for b in self.bits_grid if b > a.bits)
-                current[best_idx] = Pick(
-                    r_token=a.r_token,
-                    r_feature=a.r_feature,
-                    bits=next_b,
-                    cost_bytes=a.cost_bytes + (next_b // 8) * m * t * d,
-                    error=0.05 * next_b,
-                )
-            elif a.r_feature < d:
-                current[best_idx] = Pick(
-                    r_token=a.r_token,
-                    r_feature=a.r_feature + 1,
-                    bits=a.bits,
-                    cost_bytes=a.cost_bytes + (m * a.r_token + d) * self.factor_dtype_bytes,
-                    error=0.001,
-                )
-            elif a.r_token < min(t, self.max_token_rank):
-                current[best_idx] = Pick(
-                    r_token=a.r_token + 1,
-                    r_feature=a.r_feature,
-                    bits=a.bits,
-                    cost_bytes=a.cost_bytes + (m * a.r_feature + t) * self.factor_dtype_bytes,
-                    error=0.0005,
-                )
-            else:
-                break
-
-        return Plan(
-            allocations=current,
-            total_bytes=total_cost(),
-            target_bytes=target,
-            achieved_ratio=original / max(1, total_cost()),
-            target_ratio=self.target_ratio,
-            lambda_star=0.0,
-        )
-
-
-# ---------------------------------------------------------------------------
-# Helpers
-# ---------------------------------------------------------------------------
-
-
-def bytes_original(
-    shape: tuple[int, int, int],
-    element_size_bytes: int = 2,
-) -> int:
-    """Uncompressed byte count for a cell.
-
-    Used by the allocator to translate ``target_ratio`` into a byte
-    budget: ``target_bytes = bytes_original / target_ratio``.
-
-    Args:
-        shape: cell shape ``(m, T, dh)``.
-        element_size_bytes: bytes per scalar in the uncompressed K/V.
-            Defaults to ``2`` (fp16) for backwards compatibility with
-            callers that historically assumed the HF adapter stores
-            cache tensors in fp16. Pass the model's actual dtype
-            element size to match a fp32 cache.
-    """
-    n = 1
-    for d in shape:
-        n *= d
-    return n * int(element_size_bytes)
-
-
-def candidate_feature_ranks(d: int) -> list[int]:
-    """Discrete set of feature ranks to search over.
-
-    For small ``d`` (≤ 32) we enumerate all values; for larger ``d`` we use
-    a logarithmic-spaced subset capped at ``min(d, 256)``.
-    """
-    if d <= 32:
-        return list(range(1, d + 1))
-    candidates = sorted({1, 2, 4, 8, 16, 32, 64, 96, 128, 192, 256, d})
-    return [c for c in candidates if c <= d]
-
-
-def candidate_token_ranks(t_max: int) -> list[int]:
-    """Discrete token ranks. Cap at ``t_max``; use logarithmic spacing above 32."""
-    if t_max <= 32:
-        return list(range(1, t_max + 1))
-    base = list(range(1, 33))
-    extras = sorted({48, 64, 96, 128, 192, 256, 384, 512, t_max})
-    return base + [e for e in extras if e <= t_max]
-
-
-REGISTRY: AllocatorRegistry = AllocatorRegistry()
-
-
-def _register_builtins() -> None:
-    REGISTRY.register("bisect", Bisect)
-    REGISTRY.register("greedy", Greedy)
-
-
-_register_builtins()
+    def initial(self, grids: Sequence[CandidateGrid], budget: int) -> tuple[list[int], float]:
+        """Start at the cheapest candidate of each grid."""
+        return [0] * len(grids), 0.0

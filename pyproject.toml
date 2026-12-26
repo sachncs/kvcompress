@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "kvfold"
-version = "0.2.0"
+version = "0.3.0"
 description = "Universal plug-and-play KV cache compression for decoder-only LLMs."
 readme = "README.md"
 requires-python = ">=3.11,<3.14"

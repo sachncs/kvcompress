@@ -1,10 +1,8 @@
-"""Reconstruction / quantization / JL kernels.
+"""Accelerated kernels.
 
-The package is intentionally thin: it ships a PyTorch reference path
-that is always available, and an optional Triton path that is used when
-``triton`` is importable. The Triton kernels live under
-:mod:`.triton.compression` (the entry points) and
-:mod:`.triton.tucker_reconstruct` (the fused Tucker reconstruction).
+PyTorch is always the reference path; :mod:`kvfold.kernel.triton` adds an
+optional fused Tucker reconstruction used by
+``PartialTucker.reconstruct(..., backend="triton")``.
 """
 
 __all__: list[str] = []

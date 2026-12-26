@@ -1,140 +1,116 @@
-"""INT-only KV compressor — pure int quantisation baseline.
+"""Integer quantisation baselines: ``int2``, ``int4`` and ``int8``.
 
-Used for ablation against JoLT: this is what an int2 / int4 / int8 quantizer
-gives you without any Tucker back-bone. Matches the KIVI / TurboQuant
-class in the paper's Table 2 baseline column.
-
-The compressor reshapes K and V to 2-D ``(N, dh)`` and quantises along
-the last axis. The bit-width is the *only* compression knob — there's no
-rank or feature-budget trade-off. This is the right comparison for
-"what if I just quantise and skip the Tucker back-bone?".
+Each width is its own registered subclass of :class:`IntQuant`; the shared
+behaviour delegates to :class:`~kvfold.core.quant.IntQuantizer`.
 """
 
 from __future__ import annotations
 
 import logging
-from typing import Any
+from dataclasses import dataclass
+from typing import ClassVar
 
 import torch
 
-from kvfold.config import Int8Config
-from kvfold.core.base import Compressor, Payload, Stats
-from kvfold.core.quant import IntQuant as IntQuantImpl
-from kvfold.core.quant import dequantize_tensor
+from kvfold.core.base import Compressor, Family, Payload
+from kvfold.core.quant import IntQuantizer, QuantizedTensor
 
-__all__ = ["IntQuant"]
-
+__all__ = ["Int2", "Int4", "Int8", "IntQuant"]
 
 log = logging.getLogger(__name__)
 
 
+@dataclass(kw_only=True)
 class IntQuant(Compressor):
-    """Int-only baseline; per-cell per-channel quantisation.
-
-    Note: this class name is the public compressor name. The ``int2``,
-    ``int4``, ``int8`` method dispatch binds this class via the
-    :class:`kvfold.core.builtins` registration with the appropriate
-    ``bits`` kwarg.
+    """Uniform integer quantisation of every element along the last axis.
 
     Attributes:
-        bits: bit-width (2, 4, or 8).
-        symmetric: symmetric vs. asymmetric integer quantisation.
-        per_channel: per-channel vs per-tensor scales.
-        group_size: optional per-group scale size.
+        symmetric: mid-rise symmetric levels if ``True``.
+        per_channel: one scale per channel if ``True``.
+        group_size: per-row group size when not per-channel.
     """
 
-    method: str = "int_quant"
+    family: ClassVar[Family] = Family.QUANTISED
+    bits: ClassVar[int]
 
-    def __init__(
-        self,
-        *,
-        bits: int = 8,
-        symmetric: bool = True,
-        per_channel: bool = True,
-        group_size: int | None = None,
-        **unused: Any,
-    ) -> None:
-        if unused:
-            from kvfold.errors import MethodConfigError
+    symmetric: bool = True
+    per_channel: bool = True
+    group_size: int | None = None
 
-            raise MethodConfigError(
-                "int_quant",
-                ",".join(sorted(unused.keys())),
-                "unknown field(s); IntQuant accepts only bits, symmetric, per_channel, group_size",
-            )
-        self.bits = int(bits)
-        if self.bits not in (2, 4, 8):
-            raise ValueError(f"IntQuant.bits must be 2/4/8; got {self.bits}")
-        self.symmetric = bool(symmetric)
-        self.per_channel = bool(per_channel)
-        self.group_size = group_size
-        self._quant = IntQuantImpl(
+    def __post_init__(self) -> None:
+        """Reject invalid scale layouts at construction rather than at encode time."""
+        if self.per_channel and self.group_size is not None:
+            raise ValueError("per_channel=True and group_size are mutually exclusive")
+        if self.group_size is not None and self.group_size <= 0:
+            raise ValueError(f"group_size must be positive; got {self.group_size}")
+
+    @property
+    def quantizer(self) -> IntQuantizer:
+        """The configured quantiser."""
+        return IntQuantizer(
             bits=self.bits,
             symmetric=self.symmetric,
             per_channel=self.per_channel,
             group_size=self.group_size,
         )
 
-    @classmethod
-    def default_config(cls) -> Int8Config:
-        """Return the default eight-bit integer configuration."""
-        return Int8Config()
-
-    def compress(self, key: torch.Tensor, value: torch.Tensor) -> tuple[Payload, Payload]:
-        """Reshape to 2-D and quantise each side."""
-        Compressor.validate(key, value)
-        kp = self._side(key)
-        vp = self._side(value)
-        return kp, vp
-
-    def restore(
-        self, key_payload: Payload, value_payload: Payload
-    ) -> tuple[torch.Tensor, torch.Tensor]:
-        """Dequantise K and V payloads into their recorded shapes and dtypes."""
-        k = dequantize_tensor(
-            key_payload.data,
-            dtype=f"int{self.bits}",
-            symmetric=self.symmetric,
-            per_channel=self.per_channel,
-            group_size=self.group_size,
-            output_shape=key_payload.shape,
-            output_dtype=key_payload.dtype,
-        )
-        v = dequantize_tensor(
-            value_payload.data,
-            dtype=f"int{self.bits}",
-            symmetric=self.symmetric,
-            per_channel=self.per_channel,
-            group_size=self.group_size,
-            output_shape=value_payload.shape,
-            output_dtype=value_payload.dtype,
-        )
-        return k, v
-
-    def _side(self, x: torch.Tensor) -> Payload:
-        flat = x.reshape(-1, x.shape[-1])
-        q = self._quant.quantize(flat)
-        return Payload(
-            method=f"int{self.bits}",
-            shape=tuple(x.shape),
-            dtype=x.dtype,
-            metadata={
+    def encode(self, x: torch.Tensor, kind: str) -> Payload:
+        """Quantise ``x`` and wrap codes and scales in a payload."""
+        quantized = self.quantizer.quantize(x)
+        data = {"codes": quantized.codes, "scale": quantized.scale}
+        if not self.symmetric:
+            data["offset"] = quantized.offset
+        log.debug("int%d %s shape=%s", self.bits, kind, tuple(x.shape))
+        return self.package(
+            x,
+            {
                 "bits": self.bits,
                 "symmetric": self.symmetric,
                 "per_channel": self.per_channel,
                 "group_size": self.group_size,
             },
-            data={
-                "q": q[0],
-                "scale": q[1],
-                "zero_point": q[2],
-                "original_last": torch.tensor(flat.shape[-1], dtype=torch.int32),
-            },
-            stats=Stats(
-                bytes_original=x.numel() * x.element_size(),
-                bytes_compressed=q[0].numel() * q[0].element_size()
-                + q[1].numel() * q[1].element_size()
-                + q[2].numel() * q[2].element_size()
-                + 4,
-            ),
+            data,
         )
+
+    @classmethod
+    def reconstruct(cls, payload: Payload) -> torch.Tensor:
+        """Dequantise using the settings recorded in the payload."""
+        meta = payload.metadata
+        quantizer = IntQuantizer(
+            bits=int(meta["bits"]),
+            symmetric=bool(meta["symmetric"]),
+            per_channel=bool(meta["per_channel"]),
+            group_size=meta["group_size"],
+        )
+        codes = payload.data["codes"]
+        quantized = QuantizedTensor(
+            codes=codes,
+            scale=payload.data["scale"],
+            offset=payload.data.get("offset", codes.new_zeros(0, dtype=torch.float32)),
+            length=int(payload.shape[-1]),
+        )
+        return quantizer.dequantize(quantized).reshape(tuple(payload.shape)).to(payload.dtype)
+
+
+@dataclass(kw_only=True)
+class Int2(IntQuant):
+    """Two-bit integer quantisation (four levels)."""
+
+    method: ClassVar[str] = "int2"
+    bits: ClassVar[int] = 2
+
+
+@dataclass(kw_only=True)
+class Int4(IntQuant):
+    """Four-bit integer quantisation."""
+
+    method: ClassVar[str] = "int4"
+    bits: ClassVar[int] = 4
+
+
+@dataclass(kw_only=True)
+class Int8(IntQuant):
+    """Eight-bit integer quantisation."""
+
+    method: ClassVar[str] = "int8"
+    bits: ClassVar[int] = 8

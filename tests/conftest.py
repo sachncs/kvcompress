@@ -7,8 +7,7 @@ Fixtures:
 - ``large_kv``     — (heads=8,  length=1024, head_dim=128) random K/V
 - ``kv_factory``   — parametric factory returning (K, V) at chosen shape
 - ``deterministic_seed`` — pins torch.manual_seed for the test
-- ``cache_factory``      — builds a Cache with a stub compressor
-- ``compressor_factory`` — builds a Compressor for a given method name
+- ``compressor_factory`` — :meth:`Compressor.create`
 """
 
 from __future__ import annotations
@@ -18,7 +17,7 @@ from collections.abc import Callable
 import pytest
 import torch
 
-from kvfold.api import build_compressor
+from kvfold.core import Compressor
 
 
 @pytest.fixture
@@ -66,8 +65,6 @@ def kv_factory(deterministic_seed: int) -> Callable[..., tuple[torch.Tensor, tor
 
 
 @pytest.fixture
-def compressor_factory() -> Callable[..., object]:
-    def make(method: str = "jolt", **kwargs: object) -> object:
-        return build_compressor(method, **kwargs)
-
-    return make
+def compressor_factory() -> Callable[..., Compressor]:
+    """Return :meth:`Compressor.create` for building compressors by name."""
+    return Compressor.create

@@ -40,14 +40,13 @@ __all__ = [
     "ProjectionCache",
     "Projector",
     "Rademacher",
-    "Sparse",
 ]
 
 
 log = logging.getLogger(__name__)
 
 
-Distribution = Literal["gaussian", "rademacher", "sparse"]
+Distribution = Literal["gaussian", "rademacher"]
 
 
 @dataclass(frozen=True)
@@ -112,6 +111,25 @@ class Projector(ABC):
     """Builds seeded, orthonormalised projections; subclasses choose the entry law."""
 
     distribution: ClassVar[Distribution]
+    salt: ClassVar[int] = 0x6A6C_726F_7461_7465  # "jlrotate"
+    mask: ClassVar[int] = (1 << 64) - 1
+
+    @classmethod
+    def stream(cls, seed: int, out_dim: int, in_dim: int) -> int:
+        """Generator seed for one projection, decorrelated from the caller's seed.
+
+        A raw ``torch.manual_seed(seed)`` stream is the same stream callers use
+        for their own data (``seed=0`` is everyone's default); a rotation drawn
+        from it can be a function of the very tensor it rotates. SplitMix64
+        over ``(salt, seed, out_dim, in_dim)`` gives an independent stream.
+        """
+        state = cls.salt
+        for word in (seed, out_dim, in_dim):
+            state = (state ^ (int(word) & cls.mask)) * 0x9E37_79B9_7F4A_7C15 & cls.mask
+            state = (state ^ (state >> 30)) * 0xBF58_476D_1CE4_E5B9 & cls.mask
+            state = (state ^ (state >> 27)) * 0x94D0_49BB_1331_11EB & cls.mask
+            state ^= state >> 31
+        return state >> 1
 
     def build(
         self,
@@ -135,7 +153,7 @@ class Projector(ABC):
             A :class:`Projection` whose rows (or columns, if tall) are orthonormal.
         """
         generator = torch.Generator(device="cpu")
-        generator.manual_seed(int(seed))
+        generator.manual_seed(self.stream(seed, out_dim, in_dim))
         raw = self.sample(int(out_dim), int(in_dim), generator)
         matrix = self.orthonormalise(raw)
         log.debug(
@@ -196,48 +214,12 @@ class Rademacher(Projector):
         return signs.to(torch.float32)
 
 
-class Sparse(Projector):
-    """Rotation sampled from a sparse sign matrix (``sparsity`` non-zeros per column).
-
-    Orthonormalisation densifies the matrix, so sparsity only changes the
-    sampling law, not the storage or apply cost.
-    """
-
-    distribution: ClassVar[Distribution] = "sparse"
-
-    def __init__(self, sparsity: float = 0.1) -> None:
-        """Create a sparse sampler.
-
-        Args:
-            sparsity: fraction of non-zero entries per column, in ``(0, 1]``.
-
-        Raises:
-            ValueError: if ``sparsity`` is outside ``(0, 1]``.
-        """
-        if not 0 < sparsity <= 1:
-            raise ValueError(f"sparsity must be in (0, 1]; got {sparsity}")
-        self.sparsity = float(sparsity)
-
-    def sample(self, out_dim: int, in_dim: int, generator: torch.Generator) -> torch.Tensor:
-        """Draw a sparse sign matrix with a guaranteed non-zero per column."""
-        matrix = torch.zeros(out_dim, in_dim, dtype=torch.float32)
-        per_column = max(1, round(self.sparsity * out_dim))
-        for column in range(in_dim):
-            rows = torch.randperm(out_dim, generator=generator)[:per_column]
-            signs = (torch.randint(0, 2, (per_column,), generator=generator) * 2 - 1).to(
-                torch.float32
-            )
-            matrix[rows, column] = signs
-        return matrix
-
-
 class ProjectionCache:
     """Thread-safe memo of :class:`Projection` objects keyed by their full recipe."""
 
     projectors: ClassVar[dict[Distribution, type[Projector]]] = {
         "gaussian": Gaussian,
         "rademacher": Rademacher,
-        "sparse": Sparse,
     }
 
     def __init__(self) -> None:
@@ -265,8 +247,8 @@ class ProjectionCache:
             seed: generator seed.
             device: device for the matrix.
             dtype: dtype for the matrix.
-            projector: optional explicit projector (e.g. a :class:`Sparse`
-                with custom sparsity); defaults to the class for ``distribution``.
+            projector: optional explicit projector; defaults to the class
+                registered for ``distribution``.
 
         Returns:
             The cached or newly built :class:`Projection`.

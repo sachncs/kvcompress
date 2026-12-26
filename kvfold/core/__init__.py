@@ -1,56 +1,73 @@
-"""Core compression algorithms and supporting math.
+"""Compression algorithms and supporting linear algebra.
 
-Modules are imported lazily so the package can be loaded even when an
-optional dependency (vLLM, Triton) is missing. Concrete compressors are
-registered with the :class:`CompressorRegistry` on import.
+Importing this package defines, and therefore registers, every built-in
+compressor; :meth:`Compressor.available` lists them afterwards.
 """
 
 from __future__ import annotations
 
-from typing import Any
+from kvfold.core.base import FORMAT_VERSION, Compressor, Family, Payload, Stats
+from kvfold.core.budget import (
+    Allocator,
+    Bisect,
+    Cell,
+    CostModel,
+    Greedy,
+    Pick,
+    Plan,
+    QuantisationNoise,
+    Spectrum,
+)
+from kvfold.core.flash import Flash
+from kvfold.core.float8 import Float8, Float8Format
+from kvfold.core.float_cast import Bf16, FloatCast, Fp16
+from kvfold.core.identity import Pass
+from kvfold.core.int_quant import Int2, Int4, Int8, IntQuant
+from kvfold.core.jolt import Jolt
+from kvfold.core.low import Low
+from kvfold.core.quant import BitPacker, IntQuantizer, QuantizedTensor, ScaleLayout
+from kvfold.core.residual import ResidualCodec
+from kvfold.core.svd import Decomposer, Decomposition, Exact, Randomized
+from kvfold.core.tucker import ModeUnfolding, PartialTucker, Tucker
 
-from kvfold.config import REGISTRY as CONFIG_REGISTRY
-
-LAZY_EXPORTS: dict[str, tuple[str, str]] = {
-    "Compressor": ("kvfold.core.base", "Compressor"),
-    "Payload": ("kvfold.core.base", "Payload"),
-    "Stats": ("kvfold.core.base", "Stats"),
-    "CompressorRegistry": ("kvfold.core.dispatch", "CompressorRegistry"),
-    "Jolt": ("kvfold.core.jolt", "Jolt"),
-    "Flash": ("kvfold.core.flash", "Flash"),
-    "Low": ("kvfold.core.low", "Low"),
-    "Pass": ("kvfold.core.identity", "Pass"),
-    "IntQuant": ("kvfold.core.int_quant", "IntQuant"),
-    "Float8": ("kvfold.core.float8", "Float8"),
-    "FloatCast": ("kvfold.core.quant", "FloatCast"),
-    "Tucker": ("kvfold.core.tucker", "Tucker"),
-    "TuckerDecomposer": ("kvfold.core.tucker", "TuckerDecomposer"),
-    "TuckerReconstructor": ("kvfold.core.tucker", "TuckerReconstructor"),
-    "Residual": ("kvfold.core.residual", "Residual"),
-    "Projector": ("kvfold.core.jl", "Projector"),
-    "Decomposer": ("kvfold.core.svd", "Decomposer"),
-    "Quantizer": ("kvfold.core.quant", "Quantizer"),
-    "RankStrategy": ("kvfold.core.rank", "RankStrategy"),
-    "Allocator": ("kvfold.core.budget", "Allocator"),
-    "Bisect": ("kvfold.core.budget", "Bisect"),
-    "Greedy": ("kvfold.core.budget", "Greedy"),
-    "Pick": ("kvfold.core.budget", "Pick"),
-    "Plan": ("kvfold.core.budget", "Plan"),
-    "Cell": ("kvfold.core.budget", "Cell"),
-}
-
-
-def __getattr__(name: str) -> Any:
-    target = LAZY_EXPORTS.get(name)
-    if target is None:
-        raise AttributeError(f"module 'kvfold.core' has no attribute {name!r}")
-    module_path, attr = target
-    import importlib
-
-    module = importlib.import_module(module_path)
-    value = getattr(module, attr)
-    globals()[name] = value
-    return value
-
-
-__all__ = [*list(LAZY_EXPORTS), "CONFIG_REGISTRY"]  # noqa: PLE0604
+__all__ = [
+    "FORMAT_VERSION",
+    "Allocator",
+    "Bf16",
+    "Bisect",
+    "BitPacker",
+    "Cell",
+    "Compressor",
+    "CostModel",
+    "Decomposer",
+    "Decomposition",
+    "Exact",
+    "Family",
+    "Flash",
+    "Float8",
+    "Float8Format",
+    "FloatCast",
+    "Fp16",
+    "Greedy",
+    "Int2",
+    "Int4",
+    "Int8",
+    "IntQuant",
+    "IntQuantizer",
+    "Jolt",
+    "Low",
+    "ModeUnfolding",
+    "PartialTucker",
+    "Pass",
+    "Payload",
+    "Pick",
+    "Plan",
+    "QuantisationNoise",
+    "QuantizedTensor",
+    "Randomized",
+    "ResidualCodec",
+    "ScaleLayout",
+    "Spectrum",
+    "Stats",
+    "Tucker",
+]

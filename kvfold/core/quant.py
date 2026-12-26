@@ -1,606 +1,331 @@
-"""Scalar / vector quantization primitives for KV cache compression.
+"""Uniform integer quantisation with exact byte accounting.
 
-Supported formats:
+:class:`IntQuantizer` maps a floating-point tensor to ``bits``-wide codes
+along its last axis, with one scale per channel, per group, or per tensor.
 
-* **FP16 / BF16**: identity wrappers, useful as a baseline or for the Tucker
-  core.
-* **FP8 (E4M3 / E5M2)**: real fp8 storage via ``torch.float8_e4m3fn`` and
-  ``torch.float8_e5m2`` when available; falls back to a quantization +
-  dequantization round-trip that materialises fp8 via packing into uint8.
-* **INT8 / INT4 / INT2**: signed symmetric or asymmetric uniform
-  quantization. Per-channel (last-axis) or per-group scales. INT2 and INT4
-  are bit-packed into ``uint8`` containers.
+* **Symmetric** quantisation is *mid-rise*: the ``2^bits`` reconstruction
+  levels are ``(k + 0.5) · s`` for ``k ∈ [-2^(bits-1), 2^(bits-1) - 1]``,
+  so every level is used and 2-bit codes get four levels instead of three.
+  No zero-point is stored.
+* **Asymmetric** quantisation stores a float offset per scale and uses
+  levels ``offset + k · s`` for ``k ∈ [0, 2^bits - 1]``.
+* For ``bits <= 4`` the quantiser searches a grid of clipping ratios per
+  scale group and keeps the one with the smallest squared error. Absmax
+  scaling wastes most of a 2-bit budget on rare outliers; clipping roughly
+  halves 2-bit error on Gaussian data.
 
-All quantizers expose the same protocol:
-
-* ``quantize(x, *, scale=None, zero_point=None) -> (q, scale, zero_point)``
-* ``dequantize(q, scale, zero_point, *, dtype=None) -> x_hat``
-
-Round-trip is reversible up to numerical noise — the absolute error is
-bounded by half a quantization bin. The paper uses these primitives for the
-JL-residual code path.
-
-The bit-packing offset trick:
-
-    Symmetric quantisation maps ``q_int ∈ [-2^(b-1), 2^(b-1) - 1]`` to
-    ``q_unsigned = q_int + 2^(b-1) ∈ [0, 2^b - 1]`` so two's-complement
-    bit patterns line up with a contiguous uint8 representation. Asymmetric
-    quantisation already lives in ``[0, 2^b)`` so no offset is applied.
-    The decoder subtracts the same offset (or nothing) to recover signed
-    values. The 8-bit path uses an explicit offset to keep uint8 values
-    in ``[0, 255]`` rather than wrapping in int8 (which would corrupt values
-    ≥ 128).
+:class:`BitPacker` packs codes into ``uint8`` along the last axis, and
+:meth:`IntQuantizer.stored_bytes` returns exactly the bytes a
+:class:`QuantizedTensor` occupies, which the allocator's cost model relies on.
 """
 
 from __future__ import annotations
 
 import logging
-import threading
-from dataclasses import dataclass
-from typing import Literal, Protocol
+from dataclasses import dataclass, field
+from typing import ClassVar
 
 import torch
 
-__all__ = [
-    "IntQuant",
-    "QuantDType",
-    "Quantizer",
-    "dequantize_tensor",
-    "estimate_int_bytes",
-    "get_quantizer",
-    "quantize_tensor",
-]
+__all__ = ["BitPacker", "IntQuantizer", "QuantizedTensor", "ScaleLayout"]
 
 
 log = logging.getLogger(__name__)
 
-QuantDType = Literal["fp16", "bf16", "fp8_e4m3", "fp8_e5m2", "int8", "int4", "int2"]
 
-# ---------------------------------------------------------------------------
-# Protocol
-# ---------------------------------------------------------------------------
+@dataclass(frozen=True)
+class BitPacker:
+    """Packs unsigned ``bits``-wide codes into ``uint8`` along the last axis.
 
+    Attributes:
+        bits: code width; one of 2, 4 or 8.
+    """
 
-class Quantizer(Protocol):
-    """Quantize / dequantize a tensor with the same dtype on both sides."""
-
-    name: str
-
-    def quantize(
-        self,
-        x: torch.Tensor,
-        *,
-        scale: torch.Tensor | None = None,
-        zero_point: torch.Tensor | None = None,
-    ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
-        """Quantize ``x`` and return values, scale, and zero point."""
-        ...
-
-    def dequantize(
-        self,
-        q: torch.Tensor,
-        scale: torch.Tensor,
-        zero_point: torch.Tensor,
-        *,
-        original_last: int | None = None,
-        output_dtype: torch.dtype | None = None,
-    ) -> torch.Tensor:
-        """Reconstruct a tensor from quantized values and calibration state."""
-        ...
-
-
-# ---------------------------------------------------------------------------
-# FP8 / FP16 — identity (cast) quantizers
-# ---------------------------------------------------------------------------
-
-
-@dataclass
-class FloatCastQuantizer:
-    """Casts to a low-precision float and back; scale is always 1.0."""
-
-    name: str = "fp16"
+    bits: int
 
     def __post_init__(self) -> None:
-        if self.name == "fp16":
-            self.dtype = torch.float16
-        elif self.name == "bf16":
-            self.dtype = torch.bfloat16
-        elif self.name == "fp8_e4m3":
-            self.dtype = fp8_e4m3_dtype()
-        elif self.name == "fp8_e5m2":
-            self.dtype = fp8_e5m2_dtype()
-        else:
-            raise ValueError(f"FloatCast does not support {self.name!r}")
+        """Validate the code width."""
+        if self.bits not in (2, 4, 8):
+            raise ValueError(f"bits must be 2, 4 or 8; got {self.bits}")
 
-    def quantize(
-        self,
-        x: torch.Tensor,
-        *,
-        scale: torch.Tensor | None = None,
-        zero_point: torch.Tensor | None = None,
-    ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
-        """Cast ``x`` to ``self.dtype``; ``scale/zero_point`` are sentinels.
+    @property
+    def per_byte(self) -> int:
+        """Number of codes stored in one byte."""
+        return 8 // self.bits
+
+    def packed_length(self, length: int) -> int:
+        """Bytes needed to pack ``length`` codes."""
+        return -(-length * self.bits // 8)
+
+    def pack(self, codes: torch.Tensor) -> torch.Tensor:
+        """Pack integer codes in ``[0, 2^bits)`` into ``uint8``.
 
         Args:
-            x: input tensor of any floating dtype.
-            scale: ignored (cast quantisers use scale = 1).
-            zero_point: ignored (cast quantisers use zero_point = 0).
+            codes: integer tensor; the last axis is packed.
 
         Returns:
-            ``(q, ones, zeros)`` where ``q = x.to(self.dtype)``.
-            ``scale`` and ``zero_point`` are scalar tensors compatible
-            with the rest of the protocol.
+            ``uint8`` tensor whose last axis has :meth:`packed_length` entries.
         """
-        q = x.to(self.dtype)
-        ones = torch.ones((), dtype=torch.float32, device=x.device)
-        zeros = torch.zeros((), dtype=torch.int32, device=x.device)
-        return q, ones, zeros
+        unsigned = codes.to(torch.uint8)
+        if self.bits == 8:
+            return unsigned.contiguous()
+        length = unsigned.shape[-1]
+        padding = self.packed_length(length) * self.per_byte - length
+        if padding:
+            pad = unsigned.new_zeros(*unsigned.shape[:-1], padding)
+            unsigned = torch.cat([unsigned, pad], dim=-1)
+        grouped = unsigned.reshape(*unsigned.shape[:-1], -1, self.per_byte)
+        packed = torch.zeros(grouped.shape[:-1], dtype=torch.uint8, device=codes.device)
+        for slot in range(self.per_byte):
+            shift = self.bits * (self.per_byte - 1 - slot)
+            packed |= grouped[..., slot] << shift
+        return packed
 
-    def dequantize(
-        self,
-        q: torch.Tensor,
-        scale: torch.Tensor,
-        zero_point: torch.Tensor,
-        *,
-        output_dtype: torch.dtype | None = None,
-    ) -> torch.Tensor:
-        """Cast ``q`` back to ``output_dtype``; ``scale``/``zero_point`` ignored.
+    def unpack(self, packed: torch.Tensor, length: int) -> torch.Tensor:
+        """Inverse of :meth:`pack`; returns ``int64`` codes with ``length`` entries."""
+        if self.bits == 8:
+            return packed.to(torch.int64)
+        mask = (1 << self.bits) - 1
+        slots = [
+            (packed >> (self.bits * (self.per_byte - 1 - slot))) & mask
+            for slot in range(self.per_byte)
+        ]
+        codes = torch.stack(slots, dim=-1).reshape(*packed.shape[:-1], -1)
+        return codes[..., :length].to(torch.int64)
 
-        Args:
-            q: stored tensor of dtype ``self.dtype``.
-            scale: ignored.
-            zero_point: ignored.
-            output_dtype: target dtype; defaults to ``torch.float32``.
 
-        Returns:
-            ``q.to(output_dtype)``.
+@dataclass(frozen=True)
+class ScaleLayout:
+    """Which elements of a ``(rows, channels)`` view share one scale.
+
+    Attributes:
+        per_channel: one scale per channel (column) if ``True``.
+        group_size: when not per-channel, one scale per contiguous group of
+            this many channels within each row; ``None`` means one scale for
+            the whole tensor.
+    """
+
+    per_channel: bool = True
+    group_size: int | None = None
+
+    def __post_init__(self) -> None:
+        """Validate the group size."""
+        if self.group_size is not None and self.group_size <= 0:
+            raise ValueError(f"group_size must be positive; got {self.group_size}")
+
+    def count(self, rows: int, columns: int) -> int:
+        """Number of scales for a ``(rows, columns)`` input."""
+        if self.per_channel:
+            return columns
+        if self.group_size is not None:
+            return rows * (columns // self.group_size)
+        return 1
+
+    def blocks(self, flat: torch.Tensor) -> torch.Tensor:
+        """View ``flat`` so each scale group occupies the reduced dimensions.
+
+        Raises:
+            ValueError: if ``group_size`` does not divide the channel count.
         """
-        return q.to(output_dtype or torch.float32)
+        if self.per_channel or self.group_size is None:
+            return flat
+        rows, columns = flat.shape
+        if columns % self.group_size != 0:
+            raise ValueError(f"last dim {columns} not divisible by group_size {self.group_size}")
+        return flat.reshape(rows, columns // self.group_size, self.group_size)
+
+    def reduce_dims(self, blocks: torch.Tensor) -> tuple[int, ...]:
+        """Dimensions of ``blocks`` that share one scale."""
+        if self.per_channel:
+            return (0,)
+        if self.group_size is not None:
+            return (blocks.dim() - 1,)
+        return tuple(range(blocks.dim()))
 
 
-def fp8_e4m3_dtype() -> torch.dtype:
-    """Resolve ``torch.float8_e4m3fn`` if available, else fall back to fp32.
+@dataclass(frozen=True)
+class QuantizedTensor:
+    """Codes and scales produced by :meth:`IntQuantizer.quantize`.
 
-    The fallback lets callers run fp8 "in spirit" on hardware / torch
-    versions without native fp8 support; the path becomes a no-compression
-    passthrough.
+    Attributes:
+        codes: packed ``uint8`` codes, shape ``(rows, packed_length)``.
+        scale: float32 step sizes with the quantiser's broadcast layout.
+        offset: float32 offsets (asymmetric) or an empty tensor (symmetric).
+        length: number of channels before packing.
     """
-    return getattr(torch, "float8_e4m3fn", None) or torch.float32
+
+    codes: torch.Tensor
+    scale: torch.Tensor
+    offset: torch.Tensor
+    length: int
 
 
-def fp8_e5m2_dtype() -> torch.dtype:
-    """Resolve ``torch.float8_e5m2`` if available, else fall back to fp32.
+@dataclass(frozen=True)
+class IntQuantizer:
+    """Uniform ``bits``-wide quantiser over the last axis of a 2-D view.
 
-    See :func:`fp8_e4m3_dtype` for the fallback rationale.
-    """
-    return getattr(torch, "float8_e5m2", None) or torch.float32
-
-
-# ---------------------------------------------------------------------------
-# Integer quantizers
-# ---------------------------------------------------------------------------
-
-
-def bit_packing_signed(
-    q_int: torch.Tensor,
-    bits: int,
-    *,
-    symmetric: bool = True,
-) -> torch.Tensor:
-    """Pack signed int tensor of width ``bits`` into ``uint8``.
-
-    For symmetric quantization the input range is
-    ``[-2^(bits-1), 2^(bits-1) - 1]``; we add an offset of ``2^(bits-1)`` to
-    map it into ``[0, 2^bits)``. For asymmetric quantization the input is
-    already in ``[qmin, qmax]`` (typically ``[0, 2^bits - 1]``) and no offset
-    is applied.
-
-    Implementation notes:
-
-    * The 8-bit path uses an explicit offset to keep uint8 values in
-      ``[0, 255]`` rather than wrapping through int8 (which would corrupt
-      values ≥ 128).
-    * The 4-bit path packs two entries per byte: low indices in the high
-      nibble, high indices in the low nibble. Last-dim padding to even
-      length happens before packing.
-    * The 2-bit path packs four entries per byte, big-endian across the
-      pair. Last-dim padding to a multiple of 4 happens before packing.
-    """
-    offset = 1 << (bits - 1) if symmetric else 0
-    if bits == 8:
-        return (q_int + offset).to(torch.uint8)
-    if bits not in (2, 4):
-        raise ValueError(f"only 2- and 4-bit sub-byte packing supported, got {bits}")
-
-    q_unsigned = (q_int + offset).to(torch.uint8)
-
-    last = q_unsigned.shape[-1]
-    out_last = (last * bits + 7) // 8
-    flat = q_unsigned.reshape(*q_unsigned.shape[:-1], last)
-    out = torch.zeros(*flat.shape[:-1], out_last, dtype=torch.uint8, device=flat.device)
-    # Pack 4 bits at a time.
-    if bits == 4:
-        # Pad last dim to even count.
-        if last % 2 != 0:
-            pad = torch.zeros(*flat.shape[:-1], 1, dtype=torch.uint8, device=flat.device)
-            flat = torch.cat([flat, pad], dim=-1)
-        high = flat[..., 0::2]  # low indices in high nibble
-        low = flat[..., 1::2]
-        out = (high << 4) | low
-        return out
-    # bits == 2: pack 4 entries per byte.
-    if last % 4 != 0:
-        pad_count = (4 - last % 4) % 4
-        pad = torch.zeros(*flat.shape[:-1], pad_count, dtype=torch.uint8, device=flat.device)
-        flat = torch.cat([flat, pad], dim=-1)
-    b0 = flat[..., 0::4]
-    b1 = flat[..., 1::4]
-    b2 = flat[..., 2::4]
-    b3 = flat[..., 3::4]
-    out = (b0 << 6) | (b1 << 4) | (b2 << 2) | b3
-    return out
-
-
-def bit_unpacking_signed(
-    packed: torch.Tensor,
-    bits: int,
-    original_last: int,
-    *,
-    symmetric: bool = True,
-) -> torch.Tensor:
-    """Inverse of :func:`bit_packing_signed`.
-
-    For symmetric quantization the encoded ``q_int + offset`` ranges in
-    ``[0, 2^bits)``; we subtract ``offset = 2^(bits-1)`` to recover signed
-    values. For asymmetric quantization the encoded values are already
-    unsigned in ``[qmin, qmax]`` and ``offset`` is zero.
-    """
-    offset = 1 << (bits - 1) if symmetric else 0
-    if bits == 8:
-        # uint8 → int32 to avoid wrapping in int8.
-        return packed.to(torch.int32) - offset
-    if bits not in (2, 4):
-        raise ValueError(f"only 2- and 4-bit sub-byte unpacking supported, got {bits}")
-
-    if bits == 4:
-        high = (packed >> 4) & 0xF
-        low = packed & 0xF
-        flat = torch.stack([high, low], dim=-1).reshape(*packed.shape[:-1], -1)
-        flat = flat[..., :original_last]
-        return (flat.to(torch.int32) - offset).to(torch.int32)
-    # bits == 2
-    b0 = (packed >> 6) & 0x3
-    b1 = (packed >> 4) & 0x3
-    b2 = (packed >> 2) & 0x3
-    b3 = packed & 0x3
-    flat = torch.stack([b0, b1, b2, b3], dim=-1).reshape(*packed.shape[:-1], -1)
-    flat = flat[..., :original_last]
-    return (flat.to(torch.int32) - offset).to(torch.int32)
-
-
-@dataclass
-class IntQuant:
-    """Symmetric or asymmetric uniform integer quantization.
-
-    Args:
-        bits: bit-width (2, 4, or 8).
-        symmetric: use symmetric ranges ``[-qmax, qmax]`` if True, else
-            asymmetric ``[qmin, qmax]`` derived from data.
-        per_channel: scale per last-axis slice if True, else a single
-            scalar per tensor.
-        group_size: if set and ``per_channel=False``, use per-group scales
-            along the last axis of this size.
+    Attributes:
+        bits: code width; one of 2, 4 or 8.
+        symmetric: mid-rise symmetric levels if ``True``; asymmetric otherwise.
+        per_channel: one scale per channel (column) if ``True``.
+        group_size: when not per-channel, one scale per contiguous group of
+            this many channels within each row; ``None`` means one scale for
+            the whole tensor.
+        clip_search: search clipping ratios for ``bits <= 4``.
     """
 
     bits: int
     symmetric: bool = True
     per_channel: bool = True
     group_size: int | None = None
+    clip_search: bool = True
+    packer: BitPacker = field(init=False, repr=False, compare=False)
+    layout: ScaleLayout = field(init=False, repr=False, compare=False)
+
+    clip_ratios: ClassVar[tuple[float, ...]] = (
+        1.0,
+        0.9,
+        0.8,
+        0.7,
+        0.6,
+        0.55,
+        0.5,
+        0.45,
+        0.4,
+        0.35,
+        0.3,
+        0.25,
+        0.2,
+    )
 
     def __post_init__(self) -> None:
-        if self.bits not in (2, 4, 8):
-            raise ValueError(f"IntQuant bits must be 2/4/8, got {self.bits}")
-        if self.symmetric:
-            self.qmax = (1 << (self.bits - 1)) - 1
-            self.qmin = -(1 << (self.bits - 1))
-        else:
-            self.qmax = (1 << self.bits) - 1
-            self.qmin = 0
+        """Validate options and build the bit packer."""
+        object.__setattr__(self, "packer", BitPacker(self.bits))
+        object.__setattr__(self, "layout", ScaleLayout(self.per_channel, self.group_size))
 
     @property
-    def name(self) -> str:
-        """Return the registered integer quantizer name."""
-        return f"int{self.bits}"
+    def levels(self) -> int:
+        """Number of reconstruction levels, ``2^bits``."""
+        return 1 << self.bits
 
-    def quantize(
-        self,
-        x: torch.Tensor,
-        *,
-        scale: torch.Tensor | None = None,
-        zero_point: torch.Tensor | None = None,
-    ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
-        """Uniform ``bits``-wide integer quantisation.
+    # ------------------------------------------------------------------
+    # Byte accounting
+    # ------------------------------------------------------------------
 
-        Steps:
-            1. If ``scale`` / ``zero_point`` are not supplied, call
-               :meth:`compute_params` to derive them from ``x``.
-            2. Scale and shift: ``scaled = x / scale + zero_point``.
-            3. Round and clamp into ``[qmin, qmax]``.
-            4. Bit-pack into ``uint8`` containers (no-op for ``bits == 8``).
+    def stored_bytes(self, rows: int, columns: int) -> int:
+        """Exact bytes of the :class:`QuantizedTensor` for a ``(rows, columns)`` input."""
+        scales = self.layout.count(rows, columns)
+        offsets = 0 if self.symmetric else scales
+        return rows * self.packer.packed_length(columns) + 4 * (scales + offsets)
+
+    # ------------------------------------------------------------------
+    # Quantise / dequantise
+    # ------------------------------------------------------------------
+
+    def quantize(self, x: torch.Tensor) -> QuantizedTensor:
+        """Quantise ``x``, treating its last axis as channels.
 
         Args:
-            x: floating-point tensor.
-            scale: optional pre-computed scale. If ``None``, computed
-                from ``x`` via :meth:`compute_params`.
-            zero_point: optional pre-computed zero point.
+            x: floating-point tensor; flattened to ``(rows, channels)``.
 
         Returns:
-            ``(packed, scale, zero_point)``. ``packed`` is ``uint8``;
-            ``scale`` and ``zero_point`` are fp32 / int32.
+            The packed codes and scales.
+
+        Raises:
+            ValueError: if ``group_size`` does not divide the channel count.
         """
-        if scale is None or zero_point is None:
-            scale, zero_point = self.compute_params(x)
-
-        if scale.dim() == 0:
-            scaled = x / scale + zero_point
-        elif self.group_size is not None:
-            # Per-group: insert a group axis on x and a singleton last axis
-            # on the scale, so x has shape (..., n_groups, group_size) and
-            # scale broadcasts cleanly.
-            last = x.shape[-1]
-            n_groups = last // self.group_size
-            x_grouped = x.reshape(*x.shape[:-1], n_groups, self.group_size)
-            view_shape = [*list(scale.shape), 1]
-            scaled = x_grouped / scale.view(view_shape) + zero_point.view(view_shape)
-            scaled = scaled.reshape(*x.shape)
-        else:
-            # Per-channel.
-            view_shape = [1] * (x.dim() - 1) + [-1]
-            scaled = x / scale.view(view_shape) + zero_point.view(view_shape)
-
-        q_int = torch.round(scaled).clamp(self.qmin, self.qmax).to(torch.int32)
-        packed = bit_packing_signed(
-            q_int.to(torch.int8),
+        flat = x.reshape(-1, x.shape[-1]).to(torch.float32)
+        blocks = self.layout.blocks(flat)
+        reduce_dims = self.layout.reduce_dims(blocks)
+        low = blocks.amin(dim=reduce_dims, keepdim=True)
+        high = blocks.amax(dim=reduce_dims, keepdim=True)
+        scale, offset = self.fit(blocks, low, high, reduce_dims)
+        codes = self.encode_codes(blocks, scale, offset).reshape(flat.shape)
+        log.debug(
+            "quantised %s to int%d symmetric=%s scales=%d",
+            tuple(flat.shape),
             self.bits,
-            symmetric=self.symmetric,
+            self.symmetric,
+            scale.numel(),
         )
-        return packed, scale.detach(), zero_point.detach()
+        return QuantizedTensor(
+            codes=self.packer.pack(codes),
+            scale=scale.contiguous(),
+            offset=offset.contiguous() if not self.symmetric else flat.new_zeros(0),
+            length=int(flat.shape[-1]),
+        )
 
-    def dequantize(
-        self,
-        q: torch.Tensor,
-        scale: torch.Tensor,
-        zero_point: torch.Tensor,
-        *,
-        original_last: int | None = None,
-        output_dtype: torch.dtype | None = None,
-    ) -> torch.Tensor:
-        """Inverse of :meth:`quantize`.
+    def dequantize(self, quantized: QuantizedTensor) -> torch.Tensor:
+        """Return the float32 ``(rows, channels)`` reconstruction of ``quantized``."""
+        codes = self.packer.unpack(quantized.codes, quantized.length).to(torch.float32)
+        blocks = self.layout.blocks(codes)
+        scale = quantized.scale.to(blocks.device)
+        offset = quantized.offset.to(blocks.device)
+        return self.decode_codes(blocks, scale, offset).reshape(codes.shape)
 
-        Args:
-            q: bit-packed uint8 tensor.
-            scale: per-channel / per-group / scalar scale.
-            zero_point: matching zero-point tensor.
-            original_last: original last-dim length before sub-byte
-                packing. Required for 2-/4-bit quantisation. Optional for
-                8-bit, where it equals ``q.shape[-1]``.
-            output_dtype: target dtype; defaults to ``fp32``.
+    # ------------------------------------------------------------------
+    # Fitting
+    # ------------------------------------------------------------------
 
-        Returns:
-            Tensor of ``output_dtype`` matching the original shape.
-
-        Notes:
-            ``original_last`` is passed explicitly rather than read from
-            instance state, so a quantizer cached in the registry can
-            serve payloads of varying ``dh`` without corrupting outputs.
-        """
-        if original_last is None:
-            original_last = int(q.shape[-1])
-        q_int = bit_unpacking_signed(q, self.bits, original_last, symmetric=self.symmetric)
-        if scale.dim() == 0:
-            x_hat = (q_int - zero_point) * scale
-        elif self.group_size is not None:
-            last = q_int.shape[-1]
-            n_groups = last // self.group_size
-            q_grouped = q_int.reshape(*q_int.shape[:-1], n_groups, self.group_size)
-            view_shape = [*list(scale.shape), 1]
-            x_hat = (q_grouped - zero_point.view(view_shape)) * scale.view(view_shape)
-            x_hat = x_hat.reshape(*q_int.shape)
-        else:
-            view_shape = [1] * (q_int.dim() - 1) + [-1]
-            x_hat = (q_int - zero_point.view(view_shape)) * scale.view(view_shape)
-        return x_hat.to(output_dtype or torch.float32)
-
-    def compute_params(self, x: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
-        """Derive ``(scale, zero_point)`` from ``x``.
-
-        Per-channel: stats are taken along axis ``-1`` of the (reshaped
-        to ``(-1, dh)``) tensor — each channel gets its own scale.
-        Per-group: stats are taken per group of size ``group_size``.
-        Per-tensor: a single ``(min, max)`` pair across the whole tensor.
-
-        Args:
-            x: floating-point input.
-
-        Returns:
-            ``(scale, zero_point)``. ``scale`` is fp32, ``zero_point``
-            is int32 for symmetric quantisers and fp32-derived int32
-            otherwise.
-        """
-        if self.per_channel:
-            x_flat = x.reshape(-1, x.shape[-1])
-            x_min = x_flat.min(dim=0).values
-            x_max = x_flat.max(dim=0).values
-        elif self.group_size is not None:
-            # Per-group scales.
-            last = x.shape[-1]
-            if last % self.group_size != 0:
-                raise ValueError(f"last dim {last} not divisible by group_size {self.group_size}")
-            x_g = x.reshape(*x.shape[:-1], last // self.group_size, self.group_size)
-            x_min = x_g.min(dim=-1).values
-            x_max = x_g.max(dim=-1).values
-        else:
-            x_min = x.amin()
-            x_max = x.amax()
-
+    def step(self, low: torch.Tensor, high: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
+        """Scale and offset covering ``[low, high]`` with this quantiser's levels."""
         if self.symmetric:
-            abs_max = torch.maximum(x_min.abs(), x_max.abs())
-            abs_max = torch.clamp(abs_max, min=1e-12)
-            scale = abs_max / self.qmax
-            zero_point = torch.zeros_like(scale, dtype=torch.int32)
-        else:
-            rng = torch.clamp(x_max - x_min, min=1e-12)
-            scale = rng / (self.qmax - self.qmin)
-            zero_point = torch.round(self.qmin - x_min / scale).to(torch.int32)
+            bound = torch.maximum(low.abs(), high.abs()).clamp(min=1e-12)
+            return bound / (self.levels / 2), torch.zeros_like(bound)
+        span = (high - low).clamp(min=1e-12)
+        return span / (self.levels - 1), low
 
-        return scale.to(torch.float32), zero_point
+    def encode_codes(
+        self, blocks: torch.Tensor, scale: torch.Tensor, offset: torch.Tensor
+    ) -> torch.Tensor:
+        """Map values to unsigned codes in ``[0, 2^bits)``."""
+        if self.symmetric:
+            signed = torch.floor(blocks / scale).clamp(-self.levels / 2, self.levels / 2 - 1)
+            return (signed + self.levels / 2).to(torch.int64)
+        return torch.round((blocks - offset) / scale).clamp(0, self.levels - 1).to(torch.int64)
 
+    def decode_codes(
+        self, codes: torch.Tensor, scale: torch.Tensor, offset: torch.Tensor
+    ) -> torch.Tensor:
+        """Map unsigned codes back to values (inverse of :meth:`encode_codes`)."""
+        if self.symmetric:
+            return (codes - self.levels / 2 + 0.5) * scale
+        return offset + codes * scale
 
-# ---------------------------------------------------------------------------
-# Dispatch
-# ---------------------------------------------------------------------------
+    def fit(
+        self,
+        blocks: torch.Tensor,
+        low: torch.Tensor,
+        high: torch.Tensor,
+        reduce_dims: tuple[int, ...],
+    ) -> tuple[torch.Tensor, torch.Tensor]:
+        """Choose scale and offset, searching clip ratios when ``bits <= 4``."""
+        if not self.clip_search or self.bits > 4:
+            return self.step(low, high)
+        centre = (low + high) / 2
+        best_scale, best_offset = self.step(low, high)
+        best_error = self.squared_error(blocks, best_scale, best_offset, reduce_dims)
+        for ratio in self.clip_ratios[1:]:
+            if self.symmetric:
+                scale, offset = self.step(low * ratio, high * ratio)
+            else:
+                scale, offset = self.step(
+                    centre + (low - centre) * ratio, centre + (high - centre) * ratio
+                )
+            error = self.squared_error(blocks, scale, offset, reduce_dims)
+            better = error < best_error
+            best_scale = torch.where(better, scale, best_scale)
+            best_offset = torch.where(better, offset, best_offset)
+            best_error = torch.minimum(error, best_error)
+        return best_scale, best_offset
 
-QUANTIZER_REGISTRY: dict[str, Quantizer] = {}
-QUANTIZER_REGISTRY_LOCK = threading.Lock()
-
-
-def get_quantizer(
-    name: QuantDType | str,
-    *,
-    symmetric: bool = True,
-    per_channel: bool = True,
-    group_size: int | None = None,
-) -> Quantizer:
-    """Construct or fetch a cached quantizer.
-
-    Cache key is::
-
-        "float:<name>"                      for FP16/BF16/FP8
-        "int:<bits>:<sym>:<per_ch>:<grp>"   for INT2/INT4/INT8
-
-    Returns the existing quantizer for the key when present; otherwise
-    builds one via the appropriate factory and caches it.
-
-    Raises:
-        ValueError: if ``name`` is not a known quantiser name.
-    """
-    if name in ("fp16", "bf16", "fp8_e4m3", "fp8_e5m2"):
-        key = f"float:{name}"
-        return get_or_create(
-            key,
-            lambda: FloatCastQuantizer(name=name),
-        )
-    if name in ("int2", "int4", "int8"):
-        bits = int(name[3:])
-        key = f"int:{bits}:{symmetric}:{per_channel}:{group_size}"
-        return get_or_create(
-            key,
-            lambda: IntQuant(
-                bits=bits,
-                symmetric=symmetric,
-                per_channel=per_channel,
-                group_size=group_size,
-            ),
-        )
-    raise ValueError(f"unknown quantizer name {name!r}")
-
-
-def get_or_create(key: str, factory) -> Quantizer:
-    """Get a cached quantizer or build + cache one."""
-    # The registry is global module state; ``threading.Lock`` keeps
-    # concurrent HF serve workers from building two copies of the same
-    # quantizer. Cheap and bounded; the inner factory is pure.
-    with QUANTIZER_REGISTRY_LOCK:
-        cached = QUANTIZER_REGISTRY.get(key)
-        if cached is not None:
-            return cached
-        new_q: Quantizer = factory()
-        QUANTIZER_REGISTRY[key] = new_q
-        return new_q
-
-
-def quantize_tensor(
-    x: torch.Tensor,
-    *,
-    dtype: QuantDType | str,
-    symmetric: bool = True,
-    per_channel: bool = True,
-    group_size: int | None = None,
-) -> dict[str, torch.Tensor]:
-    """Quantise ``x`` and return a flat dict suitable for storage.
-
-    Args:
-        x: floating-point input tensor.
-        dtype: one of the :data:`QuantDType` values.
-        symmetric: symmetric vs. asymmetric integer quantisation.
-        per_channel: per-channel scales (only matters for int quantisers).
-        group_size: optional per-group scale size.
-
-    Returns:
-        Dict with keys ``"q"``, ``"scale"``, ``"zero_point"``, and
-        ``"original_last"`` (the original last-dim length, stored as an
-        int32 tensor).
-    """
-    q = get_quantizer(
-        dtype,
-        symmetric=symmetric,
-        per_channel=per_channel,
-        group_size=group_size,
-    )
-    packed, scale, zp = q.quantize(x)
-    # Store the original last dim for unpacking.
-    out = {
-        "q": packed,
-        "scale": scale,
-        "zero_point": zp,
-        "original_last": torch.tensor(x.shape[-1], dtype=torch.int32),
-    }
-    return out
-
-
-def dequantize_tensor(
-    payload: dict[str, torch.Tensor],
-    *,
-    dtype: QuantDType | str,
-    symmetric: bool = True,
-    per_channel: bool = True,
-    group_size: int | None = None,
-    output_shape: tuple[int, ...] | None = None,
-    output_dtype: torch.dtype = torch.float32,
-) -> torch.Tensor:
-    """Inverse of :func:`quantize_tensor`.
-
-    Args:
-        payload: dict produced by :func:`quantize_tensor` with keys
-            ``q``, ``scale``, ``zero_point``, ``original_last``.
-        dtype: matching dtype name.
-        symmetric / per_channel / group_size: matching quantiser config.
-        output_shape: optional explicit shape; inferred from
-            ``original_last`` otherwise.
-        output_dtype: target dtype (default ``fp32``).
-
-    Returns:
-        Tensor of ``output_dtype`` and shape ``output_shape``.
-    """
-    q = get_quantizer(
-        dtype,
-        symmetric=symmetric,
-        per_channel=per_channel,
-        group_size=group_size,
-    )
-    original_last = int(payload["original_last"].item())
-    x = q.dequantize(
-        payload["q"],
-        payload["scale"],
-        payload["zero_point"],
-        original_last=original_last,
-        output_dtype=output_dtype,
-    )
-    if output_shape is not None:
-        x = x.reshape(output_shape)
-    return x
-
-
-def estimate_int_bytes(numel: int, bits: int) -> int:
-    """Bytes required to store ``numel`` packed signed integers of width ``bits``."""
-    return (numel * bits + 7) // 8
+    def squared_error(
+        self,
+        blocks: torch.Tensor,
+        scale: torch.Tensor,
+        offset: torch.Tensor,
+        reduce_dims: tuple[int, ...],
+    ) -> torch.Tensor:
+        """Per-scale-group squared reconstruction error for one candidate."""
+        restored = self.decode_codes(self.encode_codes(blocks, scale, offset), scale, offset)
+        return ((blocks - restored) ** 2).sum(dim=reduce_dims, keepdim=True)
