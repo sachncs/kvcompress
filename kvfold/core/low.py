@@ -9,7 +9,7 @@ from typing import ClassVar
 import torch
 
 from kvfold.core.base import Compressor, Family, Payload
-from kvfold.core.svd import Exact
+from kvfold.core.svd import Decomposition, Exact
 
 __all__ = ["Low"]
 
@@ -64,17 +64,11 @@ class Low(Compressor):
         return self.package(
             x,
             {"rank": decomposition.rank},
-            {
-                "u": decomposition.u.to(self.dtype).contiguous(),
-                "s": decomposition.s.to(torch.float32).contiguous(),
-                "vh": decomposition.vh.to(self.dtype).contiguous(),
-            },
+            decomposition.tensors(self.dtype),
         )
 
     def reconstruct(self, payload: Payload) -> torch.Tensor:
         """``U · diag(S) · Vh`` reshaped to the original tensor."""
-        u = payload.data["u"].to(torch.float32)
-        s = payload.data["s"].to(torch.float32)
-        vh = payload.data["vh"].to(torch.float32)
-        restored: torch.Tensor = ((u * s) @ vh).reshape(tuple(payload.shape))
+        factors = Decomposition.from_tensors(payload.data)
+        restored: torch.Tensor = factors.reconstruct().reshape(tuple(payload.shape))
         return restored.to(payload.dtype)

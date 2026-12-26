@@ -297,13 +297,7 @@ class Jolt(Compressor):
         }
         if pick.r_token > 0 and pick.r_feature > 0:
             factors = self.tucker(x).decompose(x, r_token=pick.r_token, r_feature=pick.r_feature)
-            core_scale = factors.core.abs().amax().to(torch.float32).clamp(min=1e-30)
-            stored = {
-                "core": (factors.core / core_scale).to(self.dtype).contiguous(),
-                "core_scale": core_scale.reshape(()),
-                "u_token": factors.u_token.to(self.dtype).contiguous(),
-                "u_feature": factors.u_feature.to(self.dtype).contiguous(),
-            }
+            stored = factors.tensors(self.dtype)
             metadata.update(
                 r_token=factors.r_token,
                 r_feature=factors.r_feature,
@@ -342,13 +336,9 @@ class Jolt(Compressor):
         device: torch.device,
     ) -> torch.Tensor:
         """Float32 Tucker reconstruction from stored payload tensors (zeros without factors)."""
-        if "core" not in data:
+        factors = Tucker.from_tensors(data)
+        if factors is None:
             return torch.zeros(tuple(shape), dtype=torch.float32, device=device)
-        factors = Tucker(
-            core=data["core"].to(torch.float32) * data["core_scale"].to(torch.float32),
-            u_token=data["u_token"].to(torch.float32),
-            u_feature=data["u_feature"].to(torch.float32),
-        )
         return PartialTucker.reconstruct(factors, shape)
 
     def reconstruct(self, payload: Payload) -> torch.Tensor:

@@ -111,6 +111,11 @@ algorithm. Results produced by JoLT or Flash with 0.2 are not meaningful (see
   The projection cache (`Jolt.projections`) and Gaussian noise calibrations
   (`Jolt.calibrations`) are owned by each `Jolt` instead of module or class
   globals; `kvfold.core.jl.CACHE` and `QuantisationNoise.memo` are removed.
+- Typed payload layouts: `QuantizedTensor.tensors` / `from_tensors` (int,
+  fp8 and residual codes), `Tucker.tensors` / `from_tensors` (JoLT factors
+  with the float32 core scale) and `Decomposition.tensors` / `from_tensors`
+  (`Low`). Compressors no longer index payload dictionaries by string; the
+  stored layout is unchanged.
 - `Compression.cache()` returns a compressed cache for direct forward passes;
   `Compression.enable` accepts no rate (compressor default) and ignores one
   with a warning for fixed-rate methods.

@@ -17,7 +17,7 @@ from typing import ClassVar, Literal
 import torch
 
 from kvfold.core.base import Compressor, Family, Payload
-from kvfold.core.quant import ScaleLayout
+from kvfold.core.quant import QuantizedTensor, ScaleLayout
 from kvfold.errors import DeviceError, DTypeError
 
 __all__ = ["Float8", "Float8Format"]
@@ -108,7 +108,12 @@ class Float8(Compressor):
                 "per_channel": self.per_channel,
                 "group_size": self.group_size,
             },
-            {"codes": codes.contiguous(), "scale": scale.contiguous()},
+            QuantizedTensor(
+                codes=codes.contiguous(),
+                scale=scale.contiguous(),
+                offset=scale.new_zeros(0),
+                length=int(x.shape[-1]),
+            ).tensors(),
         )
 
     def reconstruct(self, payload: Payload) -> torch.Tensor:
@@ -116,6 +121,7 @@ class Float8(Compressor):
         meta = payload.metadata
         fmt = Float8Format(meta["variant"])
         layout = ScaleLayout(bool(meta["per_channel"]), meta["group_size"])
-        values = payload.data["codes"].view(fmt.dtype).to(torch.float32)
-        blocks: torch.Tensor = layout.blocks(values) * payload.data["scale"]
+        quantized = QuantizedTensor.from_tensors(payload.data, int(payload.shape[-1]))
+        values = quantized.codes.view(fmt.dtype).to(torch.float32)
+        blocks: torch.Tensor = layout.blocks(values) * quantized.scale
         return blocks.reshape(tuple(payload.shape)).to(payload.dtype)

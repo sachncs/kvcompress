@@ -159,6 +159,43 @@ class QuantizedTensor:
     offset: torch.Tensor
     length: int
 
+    def tensors(self, prefix: str = "") -> dict[str, torch.Tensor]:
+        """Payload tensors ``{prefix}codes``, ``{prefix}scale`` and, if any, ``{prefix}offset``.
+
+        Args:
+            prefix: name prefix, so several quantised tensors can share a payload.
+
+        Returns:
+            The tensors to store; a symmetric quantiser's empty offset is omitted.
+        """
+        stored = {f"{prefix}codes": self.codes, f"{prefix}scale": self.scale}
+        if self.offset.numel() > 0:
+            stored[f"{prefix}offset"] = self.offset
+        return stored
+
+    @classmethod
+    def from_tensors(
+        cls, data: dict[str, torch.Tensor], length: int, prefix: str = ""
+    ) -> QuantizedTensor:
+        """Inverse of :meth:`tensors`.
+
+        Args:
+            data: payload tensors.
+            length: number of channels before packing.
+            prefix: the prefix :meth:`tensors` was called with.
+
+        Returns:
+            The quantised tensor; a missing offset becomes an empty one.
+        """
+        codes = data[f"{prefix}codes"]
+        empty = codes.new_zeros(0, dtype=torch.float32)
+        return cls(
+            codes=codes,
+            scale=data[f"{prefix}scale"],
+            offset=data.get(f"{prefix}offset", empty),
+            length=length,
+        )
+
 
 @dataclass(frozen=True)
 class IntQuantizer:

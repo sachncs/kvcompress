@@ -18,7 +18,7 @@ from __future__ import annotations
 
 import logging
 from dataclasses import dataclass, field
-from typing import Any
+from typing import Any, ClassVar
 
 import torch
 
@@ -53,6 +53,7 @@ class ResidualCodec:
     symmetric: bool = True
     per_channel: bool = True
     group_size: int | None = None
+    prefix: ClassVar[str] = "residual_"
     projections: ProjectionCache = field(
         default_factory=lambda: ProjectionCache(capacity=4), compare=False, repr=False
     )
@@ -140,20 +141,11 @@ class ResidualCodec:
             self.bits,
             self.stored_bytes((residual.shape[0], residual.shape[1], residual.shape[2])),
         )
-        data = {"residual_codes": quantized.codes, "residual_scale": quantized.scale}
-        if not self.symmetric:
-            data["residual_offset"] = quantized.offset
-        return data
+        return quantized.tensors(self.prefix)
 
     def decode(self, data: dict[str, torch.Tensor], shape: tuple[int, int, int]) -> torch.Tensor:
         """Inverse of :meth:`encode`; returns a float32 tensor of ``shape``."""
-        codes = data["residual_codes"]
         features = int(shape[-1])
-        quantized = QuantizedTensor(
-            codes=codes,
-            scale=data["residual_scale"],
-            offset=data.get("residual_offset", codes.new_zeros(0, dtype=torch.float32)),
-            length=features,
-        )
+        quantized = QuantizedTensor.from_tensors(data, features, self.prefix)
         rotated = self.quantizer.dequantize(quantized)
         return (rotated @ self.rotation(features, rotated.device)).reshape(shape)

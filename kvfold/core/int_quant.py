@@ -57,9 +57,6 @@ class IntQuant(Compressor):
     def encode(self, x: torch.Tensor, kind: str) -> Payload:
         """Quantise ``x`` and wrap codes and scales in a payload."""
         quantized = self.quantizer.quantize(x)
-        data = {"codes": quantized.codes, "scale": quantized.scale}
-        if not self.symmetric:
-            data["offset"] = quantized.offset
         log.debug("int%d %s shape=%s", self.bits, kind, tuple(x.shape))
         return self.package(
             x,
@@ -69,7 +66,7 @@ class IntQuant(Compressor):
                 "per_channel": self.per_channel,
                 "group_size": self.group_size,
             },
-            data,
+            quantized.tensors(),
         )
 
     def reconstruct(self, payload: Payload) -> torch.Tensor:
@@ -81,13 +78,7 @@ class IntQuant(Compressor):
             per_channel=bool(meta["per_channel"]),
             group_size=meta["group_size"],
         )
-        codes = payload.data["codes"]
-        quantized = QuantizedTensor(
-            codes=codes,
-            scale=payload.data["scale"],
-            offset=payload.data.get("offset", codes.new_zeros(0, dtype=torch.float32)),
-            length=int(payload.shape[-1]),
-        )
+        quantized = QuantizedTensor.from_tensors(payload.data, int(payload.shape[-1]))
         return quantizer.dequantize(quantized).reshape(tuple(payload.shape)).to(payload.dtype)
 
 

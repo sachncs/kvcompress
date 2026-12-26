@@ -53,6 +53,40 @@ class Decomposition:
         """``U · diag(S) · Vh``."""
         return (self.u * self.s) @ self.vh
 
+    def tensors(self, dtype: torch.dtype) -> dict[str, torch.Tensor]:
+        """Payload tensors: ``u`` and ``vh`` in ``dtype``, ``s`` in float32.
+
+        Singular values stay float32 because they can exceed float16's range.
+
+        Args:
+            dtype: storage dtype of the singular vectors.
+
+        Returns:
+            ``u``, ``s`` and ``vh``.
+        """
+        return {
+            "u": self.u.to(dtype).contiguous(),
+            "s": self.s.to(torch.float32).contiguous(),
+            "vh": self.vh.to(dtype).contiguous(),
+        }
+
+    @classmethod
+    def from_tensors(cls, data: dict[str, torch.Tensor]) -> Decomposition:
+        """Inverse of :meth:`tensors`, in float32 (``tail_mass`` is not stored: 0).
+
+        Args:
+            data: payload tensors.
+
+        Returns:
+            The float32 factors.
+        """
+        return cls(
+            u=data["u"].to(torch.float32),
+            s=data["s"].to(torch.float32),
+            vh=data["vh"].to(torch.float32),
+            tail_mass=0.0,
+        )
+
     @staticmethod
     def tail_fraction(s: torch.Tensor, rank: int) -> float:
         """Fraction of ``Σ s²`` beyond the top-``rank`` singular values."""

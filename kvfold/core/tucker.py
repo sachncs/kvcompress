@@ -61,6 +61,44 @@ class Tucker:
         """Feature-mode rank ``rd``."""
         return int(self.u_feature.shape[1])
 
+    def tensors(self, dtype: torch.dtype) -> dict[str, torch.Tensor]:
+        """Payload tensors storing these factors in ``dtype``.
+
+        The core is divided by ``core_scale = max |G|`` (kept in float32), so
+        a half-precision core cannot overflow.
+
+        Args:
+            dtype: storage dtype of the core and both bases.
+
+        Returns:
+            ``core``, ``core_scale``, ``u_token`` and ``u_feature``.
+        """
+        core_scale = self.core.abs().amax().to(torch.float32).clamp(min=1e-30)
+        return {
+            "core": (self.core / core_scale).to(dtype).contiguous(),
+            "core_scale": core_scale.reshape(()),
+            "u_token": self.u_token.to(dtype).contiguous(),
+            "u_feature": self.u_feature.to(dtype).contiguous(),
+        }
+
+    @classmethod
+    def from_tensors(cls, data: dict[str, torch.Tensor]) -> Tucker | None:
+        """Inverse of :meth:`tensors`, in float32; ``None`` if ``data`` stores no factors.
+
+        Args:
+            data: payload tensors.
+
+        Returns:
+            The float32 factors, or ``None``.
+        """
+        if "core" not in data:
+            return None
+        return cls(
+            core=data["core"].to(torch.float32) * data["core_scale"].to(torch.float32),
+            u_token=data["u_token"].to(torch.float32),
+            u_feature=data["u_feature"].to(torch.float32),
+        )
+
     @property
     def bytes_factors(self) -> int:
         """Bytes of the core and both bases at their current dtypes."""
