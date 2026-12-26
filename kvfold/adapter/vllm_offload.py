@@ -57,11 +57,11 @@ import logging
 import re
 import threading
 import time
-from importlib.metadata import PackageNotFoundError, version
 from typing import Any, ClassVar
 
 from kvfold.core.base import Compressor, Payload
 from kvfold.errors import VLLMAPIDriftError
+from kvfold.lazy import OptionalModule
 
 __all__ = ["EvictPool", "Offload", "OffloadSupport"]
 
@@ -83,11 +83,7 @@ class OffloadSupport:
     @staticmethod
     def installed_version() -> str | None:
         """Return the installed vLLM version, or ``None`` when unavailable."""
-        try:
-            return version("vllm")
-        except PackageNotFoundError:
-            log.debug("vLLM is not installed")
-            return None
+        return OptionalModule("vllm").version()
 
     @staticmethod
     def version_pair(raw: str) -> tuple[int, int] | None:
@@ -124,12 +120,10 @@ class OffloadSupport:
     @staticmethod
     def base_class() -> type | None:
         """Import the vLLM v1 ``OffloadingHandler`` ABC, or ``None`` without vLLM."""
-        try:
-            from vllm.v1.kv_offload.worker.worker import OffloadingHandler
-        except ImportError:
-            log.debug("vLLM offload API is not importable")
+        module = OptionalModule("vllm.v1.kv_offload.worker.worker").load()
+        if module is None:
             return None
-        handler: type = OffloadingHandler
+        handler: type | None = getattr(module, "OffloadingHandler", None)
         return handler
 
 
@@ -254,17 +248,12 @@ class Offload:
         entry that :meth:`get_finished` will report.
         """
         src_spec, dst_spec = transfer_spec
-        try:
-            self.run_transfer(src_spec, dst_spec)
-        except (ValueError, RuntimeError, OSError):
-            log.exception("Offload.transfer_async: transfer %d failed", job_id)
-            with self.lock:
-                self.finished_jobs.append(self.make_result(job_id, success=False))
-            return False
-
+        success = self.run_transfer(src_spec, dst_spec)
+        if not success:
+            log.warning("Offload.transfer_async: transfer %d failed", job_id)
         with self.lock:
-            self.finished_jobs.append(self.make_result(job_id, success=True))
-        return True
+            self.finished_jobs.append(self.make_result(job_id, success=success))
+        return success
 
     def get_finished(self) -> list[Any]:
         """Return and clear the list of jobs finished since last call."""
@@ -380,7 +369,7 @@ class Offload:
         """
         return (job_id, success)
 
-    def run_transfer(self, src_spec: Any, dst_spec: Any) -> None:
+    def run_transfer(self, src_spec: Any, dst_spec: Any) -> bool:
         """Compress source bytes into destination bytes.
 
         Concrete semantics depend on the spec classes vLLM hands us.
@@ -389,13 +378,19 @@ class Offload:
         without subclassing the int8 page-buffer interface, we leave
         the wire format opaque. End-to-end correctness is gated on a
         GPU box (see ``docs/user/vllm.md``).
+
+        Returns:
+            ``False`` when either spec names no blocks, so there is nothing
+            to transfer; ``True`` once the transfer is recorded.
         """
+        source = getattr(src_spec, "blocks", None)
+        destination = getattr(dst_spec, "blocks", None)
+        if source is None or destination is None:
+            log.warning("Offload.run_transfer: spec without blocks (%r -> %r)", src_spec, dst_spec)
+            return False
         # Stash the call so integration tests can assert it ran.
-        self.eviction_pool.put(
-            -1,
-            "key",
-            ("transfer", getattr(src_spec, "blocks", None), getattr(dst_spec, "blocks", None)),
-        )
+        self.eviction_pool.put(-1, "key", ("transfer", source, destination))
+        return True
 
     def store_block(
         self,

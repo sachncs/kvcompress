@@ -237,15 +237,11 @@ def test_transfer_async_records_job_completion() -> None:
     assert handler.get_finished() == []
 
 
-def test_transfer_async_records_failure_on_exception(monkeypatch: pytest.MonkeyPatch) -> None:
-    """A transfer_async that raises still enqueues a (job_id, success=False)."""
+def test_transfer_async_records_failure_for_specs_without_blocks() -> None:
+    """A transfer with nothing to move enqueues a (job_id, success=False)."""
     comp = Pass()
     handler = Offload(compressor=comp)
 
-    def boom(src: object, dst: object) -> None:
-        raise RuntimeError("simulated failure")
-
-    monkeypatch.setattr(handler, "run_transfer", boom)
     ok = handler.transfer_async(99, (None, None))
     assert ok is False
     assert handler.get_finished() == [(99, False)]

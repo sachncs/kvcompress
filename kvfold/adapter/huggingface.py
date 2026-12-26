@@ -13,6 +13,7 @@ attention operation, then the persistent cache is compressed immediately.
 
 from __future__ import annotations
 
+import contextlib
 import logging
 import threading
 import weakref
@@ -23,6 +24,7 @@ import torch
 from kvfold.adapter.base import Adapter, AdapterState, CompressionStats
 from kvfold.core import Compressor
 from kvfold.errors import KVCompressError, TransformersCompatibilityError
+from kvfold.lazy import OptionalModule
 from kvfold.store.manager import Pool
 
 __all__ = ["HF"]
@@ -132,14 +134,12 @@ class HF(Adapter):
             TransformersCompatibilityError: if the installed Transformers does
                 not expose a usable ``DynamicCache``.
         """
-        try:
-            from transformers import cache_utils
-        except ImportError as error:
-            log.exception("kvfold: transformers cache utilities failed to import")
+        cache_utils = OptionalModule("transformers.cache_utils").load()
+        if cache_utils is None:
             raise TransformersCompatibilityError(
                 "Transformers cache utilities are unavailable",
                 hint="install a supported transformers>=4.45,<5 release",
-            ) from error
+            )
         dynamic_cache = getattr(cache_utils, "DynamicCache", None)
         if not isinstance(dynamic_cache, type):
             raise TransformersCompatibilityError(
@@ -189,17 +189,20 @@ class HF(Adapter):
             raise RuntimeError(
                 "kvfold: another adapter is already installed on this model; disable it first."
             )
-        try:
+        with contextlib.ExitStack() as undo:
+            undo.callback(self.abandon)
             self.install()
-        except Exception:
-            log.exception("kvfold: enable failed on %s; rolling back", type(self.model).__name__)
-            self.rollback()
-            raise
+            undo.pop_all()
         log.info(
             "kvfold: enabled %s compression on %s",
             self.compressor.method,
             type(self.model).__name__,
         )
+
+    def abandon(self) -> None:
+        """Roll back a partial :meth:`install` that raised."""
+        log.error("kvfold: enable failed on %s; rolling back", type(self.model).__name__)
+        self.rollback()
 
     def install(self) -> None:
         """Apply every enable side effect; the caller rolls back on failure."""
@@ -284,14 +287,16 @@ class HF(Adapter):
         lock = self.LIFECYCLE_LOCK
 
         def prepare_cache(*args: Any, **kwargs: Any) -> Any:
-            with lock:
+            with lock, contextlib.ExitStack() as restore:
                 previous = getattr(generation_utils, "DynamicCache", None)
                 generation_utils.__dict__["DynamicCache"] = cache_cls
-                try:
-                    return original(*args, **kwargs)
-                finally:
+
+                def put_back() -> None:
                     if getattr(generation_utils, "DynamicCache", None) is cache_cls:
                         generation_utils.__dict__["DynamicCache"] = previous
+
+                restore.callback(put_back)
+                return original(*args, **kwargs)
 
         self.original_prepare_cache = original
         self.prepare_cache_wrapper = prepare_cache

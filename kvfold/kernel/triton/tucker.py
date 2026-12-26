@@ -18,6 +18,7 @@ from typing import Any, ClassVar
 import torch
 
 from kvfold.errors import KernelNotAvailableError
+from kvfold.lazy import OptionalModule
 
 __all__ = ["TritonTucker"]
 
@@ -34,12 +35,7 @@ class TritonTucker:
     @staticmethod
     def available() -> bool:
         """``True`` when Triton is importable and a CUDA device is present."""
-        try:
-            import triton  # noqa: F401
-        except ImportError:
-            log.debug("Triton is not installed; the fused Tucker kernel is unavailable")
-            return False
-        return torch.cuda.is_available()
+        return OptionalModule("triton").present() and torch.cuda.is_available()
 
     @staticmethod
     def tile(rank: int) -> int:

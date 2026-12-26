@@ -18,6 +18,7 @@ import torch
 from safetensors.torch import save_file
 
 from kvfold.bench.sample import KvSample
+from kvfold.lazy import OptionalModule
 
 log = logging.getLogger(__name__)
 
@@ -200,9 +201,4 @@ class KvCapture:
     @staticmethod
     def transformers_version() -> str | None:
         """Return the installed Transformers version, if any."""
-        try:
-            import transformers
-        except ImportError:
-            log.debug("transformers is not installed; provenance omits its version")
-            return None
-        return str(transformers.__version__)
+        return OptionalModule("transformers").version()

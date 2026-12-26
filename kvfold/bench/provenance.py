@@ -6,6 +6,7 @@ import dataclasses
 import datetime
 import logging
 import platform
+import shutil
 import subprocess
 import sys
 from dataclasses import dataclass, field
@@ -73,17 +74,19 @@ class Provenance:
     @staticmethod
     def git_head() -> str | None:
         """Return the commit hash of the checkout containing kvfold, if any."""
-        try:
-            completed = subprocess.run(
-                ["git", "rev-parse", "HEAD"],
-                cwd=Path(__file__).resolve().parent,
-                capture_output=True,
-                text=True,
-                check=True,
-                timeout=5,
-            )
-        except (OSError, subprocess.SubprocessError):
-            log.debug("git commit unavailable", exc_info=True)
+        git = shutil.which("git")
+        if git is None:
+            log.debug("git is not installed; provenance omits the commit")
+            return None
+        completed = subprocess.run(
+            [git, "rev-parse", "HEAD"],
+            cwd=Path(__file__).resolve().parent,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        if completed.returncode != 0:
+            log.debug("kvfold is not in a git checkout: %s", completed.stderr.strip())
             return None
         return completed.stdout.strip() or None
 

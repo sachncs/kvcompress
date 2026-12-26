@@ -162,6 +162,13 @@ class VllmBridge:
         return meta
 
     @staticmethod
+    def discard(staged: dict[Path, Path]) -> None:
+        """Remove the temporary files of a :meth:`write_atomic` that failed."""
+        log.error("kvfold: writing %s failed; removing temporary files", list(staged))
+        for temporary in staged.values():
+            temporary.unlink(missing_ok=True)
+
+    @staticmethod
     def write_atomic(writers: dict[Path, Callable[[Path], object]]) -> None:
         """Write a set of files so that none is replaced unless all succeed.
 
@@ -177,7 +184,8 @@ class VllmBridge:
                 removed and no target is touched.
         """
         staged: dict[Path, Path] = {}
-        try:
+        with contextlib.ExitStack() as cleanup:
+            cleanup.callback(VllmBridge.discard, staged)
             for target, write in writers.items():
                 descriptor, raw = tempfile.mkstemp(
                     dir=target.parent, prefix=f".{target.name}.", suffix=".tmp"
@@ -185,12 +193,7 @@ class VllmBridge:
                 os.close(descriptor)
                 staged[target] = Path(raw)
                 write(staged[target])
-        except BaseException:
-            log.exception("kvfold: writing %s failed; removing temporary files", list(writers))
-            for temporary in staged.values():
-                with contextlib.suppress(FileNotFoundError):
-                    temporary.unlink()
-            raise
+            cleanup.pop_all()
         for target, temporary in staged.items():
             os.replace(temporary, target)
 

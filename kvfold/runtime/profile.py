@@ -10,7 +10,7 @@ from __future__ import annotations
 import logging
 import time
 from collections.abc import Iterator
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 from dataclasses import asdict, dataclass, field
 from typing import Any
 
@@ -77,13 +77,15 @@ class Profile:
         if not self.enabled:
             yield
             return
-        start = time.perf_counter()
-        try:
+        with ExitStack() as finish:
+            finish.callback(self.close, name, time.perf_counter(), bytes_in, bytes_out)
             yield
-        finally:
-            elapsed_ms = (time.perf_counter() - start) * 1000
-            self.records.append(CallRecord(name, elapsed_ms, bytes_in, bytes_out))
-            log.debug("profiled %s in %.3f ms", name, elapsed_ms)
+
+    def close(self, name: str, start: float, bytes_in: int, bytes_out: int) -> None:
+        """Append the record for a block that started at ``start``."""
+        elapsed_ms = (time.perf_counter() - start) * 1000
+        self.records.append(CallRecord(name, elapsed_ms, bytes_in, bytes_out))
+        log.debug("profiled %s in %.3f ms", name, elapsed_ms)
 
     def summary(self) -> dict[str, dict[str, Any]]:
         """Aggregate records by name.
