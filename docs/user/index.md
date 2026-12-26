@@ -1,18 +1,17 @@
 # User guide
 
-The user guide covers everything an end-user needs: concepts, the public
-API, the supported compression methods, performance considerations, and
-long-context workflows.
+Everything needed to use `kvfold` without reading its source.
 
-## Contents
-
-- [Installation](installation.md)
-- [Concepts](concepts.md) — KV cache, partial Tucker, JL, allocation.
-- [API reference](api.md) — every public symbol with examples.
-- [Compression methods](compression_methods.md) — JoLT vs FlashJoLT vs
-  baselines.
-- [Performance guide](performance_guide.md) — ratio selection, layer
-  groups, RoPE pre/post.
-- [Long-context](long_context.md) — needle-in-haystack and beyond.
-- [Troubleshooting](troubleshooting.md)
-- [FAQ](faq.md)
+- [Installation](installation.md): requirements and extras.
+- [Concepts](concepts.md): the KV cache, partial Tucker factors, the rotated
+  residual and the allocator.
+- [Compression methods](compression_methods.md): every registered method and
+  when to use it.
+- [Using the API](api.md): `Compression`, `Compressor`, payloads, the cache
+  store, logging and errors.
+- [Choosing a ratio](performance_guide.md): quality, speed and memory
+  trade-offs, with measured numbers.
+- [vLLM](vllm.md): exporting and importing compressed caches, and the offload
+  handler.
+- [Troubleshooting](troubleshooting.md) and [FAQ](faq.md).
+- [Migrating from 0.2 to 0.3](migration.md).

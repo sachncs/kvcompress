@@ -1,128 +1,60 @@
-# kvfold documentation
+# kvfold
 
-> **Authorship disclaimer.** sachin is the **implementer** of this
-> library, not an author of the JoLT paper. The algorithm is described
-> in
-> *Krishnan, R. & Schulz, V. (2026). "A JoLT for the KV Cache: Near-Lossless
-> KV Cache Compression via Joint Tucker and JL-Residual Allocation for
-> LLMs." arXiv:2607.12550.*
->
-> This implementation is a **third-party re-implementation** by sachin.
-> The code follows the paper's algorithm but makes no claim to the
-> underlying theoretical results. If you publish work that uses this
-> library, please cite the original paper, not this repository.
+`kvfold` compresses the key/value cache of decoder-only language models. Its
+main method is **JoLT**: partial Tucker factors on the token and feature
+modes, a rotated and quantised residual, and a rate-distortion allocator that
+picks ranks and bit widths per layer under an exact byte budget. **Flash** is
+the same method with a randomised token-mode SVD. Integer, FP8, cast and
+low-rank baselines share the same `Compressor` interface.
 
-`kvfold` implements the JoLT algorithm (paper:
-[arXiv:2607.12550](https://arxiv.org/abs/2607.12550)) plus its
-randomized-SVD fast variant Flash, and provides a generic
-KV-cache-compression interface for any decoder-only LLM.
+!!! note "Authorship"
+    This is an independent re-implementation of
+    *Krishnan, R. & Schulz, V. (2026). "A JoLT for the KV Cache: Near-Lossless
+    KV Cache Compression via Joint Tucker and JL-Residual Allocation for
+    LLMs." [arXiv:2607.12550](https://arxiv.org/abs/2607.12550).*
+    The maintainer is not an author of the paper; cite the paper for the
+    method.
 
-## Quick links
+## Where to go
 
-| I want to… | Read this |
+| I want to... | Read |
 |---|---|
-| Compress my model's KV cache | [quickstart.md](quickstart.md) |
-| Understand the algorithm | [research/math.md](research/math.md) + [research/algorithm.md](research/algorithm.md) |
-| Pick a compression ratio | [user/performance_guide.md](user/performance_guide.md) |
-| See the API surface | [user/api.md](user/api.md) |
-| Add a new compressor | [dev/adding_a_compressor.md](dev/adding_a_compressor.md) |
-| Run the benchmarks | [benchmarks/running.md](benchmarks/running.md) |
-| Reproduce the paper's numbers | [research/reproduction_notes.md](research/reproduction_notes.md) |
-| Integrate with vLLM | [research/paper_notes.md](research/paper_notes.md#vllm-integration) |
+| Compress a Hugging Face model's cache | [Quickstart](quickstart.md) |
+| Understand the moving parts | [Concepts](user/concepts.md) |
+| Pick a method and a ratio | [Compression methods](user/compression_methods.md), [Choosing a ratio](user/performance_guide.md) |
+| Use the Python API in depth | [Using the API](user/api.md), [API reference](reference/index.md) |
+| See what the code actually does | [Algorithm walkthrough](research/algorithm.md) |
+| See measured numbers | [Measured results](research/results.md) |
+| Upgrade from 0.2 | [Migration](user/migration.md) |
+| Add a compressor | [Adding a compressor](dev/adding_a_compressor.md) |
+| Use vLLM | [vLLM](user/vllm.md) |
 
-## Sections
+## The library in three objects
 
-### [User guide](user/index.md)
+1. **`Compressor`**: one layer's `(m, T, dh)` key and value tensors in, two
+   self-describing `Payload` objects out, and back. Every compressor is a
+   keyword-only dataclass registered under a method name; build one with
+   `Compressor.create("jolt", ratio=4.0)`.
+2. **`Cache` / `Pool`**: layer-indexed storage of payloads with optional LRU
+   eviction. Tensors are reconstructed on read and never cached decompressed.
+3. **`Compression`**: patches a Hugging Face model so its generation cache
+   stores compressed payloads. `Compression.enable(model, "flash",
+   target_memory=0.25)` returns a session you can disable or use as a context
+   manager.
 
-Install, quickstart, API reference, compression methods, performance guide,
-long context, troubleshooting, FAQ. The "I just want to use it" path.
+## Honest summary of results
 
-### [Developer guide](dev/index.md)
+On captured GPT-2 small K/V (layers 0, 5, 11; 256 tokens; float16) JoLT beats
+the integer quantisers at rates they cannot hit, never loses to rotated
+quantisation at equal bytes, and is far better than plain low-rank SVD. It can
+lose to a quantiser at a round ratio just above the quantiser's own rate
+(layer 11 at 4x). The cache of real text is not strongly low-rank. Details
+and every number are in [Measured results](research/results.md).
 
-Setup, architecture, style, testing, adding a compressor, adding an
-adapter, release, debugging. The "I want to extend it" path.
+## Out of scope
 
-### [Researcher notes](research/index.md)
-
-Math restating Eqs. 1-4 of the paper, algorithm walkthrough, spectral
-motivation, free-zone analysis, ablations, comparison with baselines,
-reproduction notes, paper notes. The "I want to understand it" path.
-
-### [Benchmarks](benchmarks/overview.md)
-
-Memory, throughput, reconstruction fidelity, long context (needle +
-RULER). The "I want to measure it" path.
-
-## Library overview
-
-`kvfold` is built around three objects:
-
-1. **`Compressor`** — the algorithm. Implements `compress(K, V) ->
-   (Payload, Payload)` and the inverse. Concrete classes: `Jolt`, `Flash`
-   (default), `Pass`, `Low`, `IntQuant`.
-
-2. **`Cache` / `Pool`** — the storage. Holds the compressed payloads
-   per layer; LRU eviction; lazy reconstruction on read. The cache is
-   the only stateful piece.
-
-3. **`HF`** — the integration. Patches `DynamicCache` so any HF causal
-   LM gets compression transparently during `generate()`. vLLM has its
-   own integration (`adapter/vllm.py` and `adapter/vllm_offload.py`).
-
-The contract between them is small:
-
-```python
-class Compressor(ABC):
-    def compress(self, K, V) -> tuple[Payload, Payload]: ...
-    def restore(self, kp, vp) -> tuple[Tensor, Tensor]: ...
-    def stats(self) -> dict: ...
-```
-
-That's the entire surface. New compressors plug in by implementing these
-three methods. See [dev/adding_a_compressor.md](dev/adding_a_compressor.md).
-
-## Algorithm summary
-
-The JoLT algorithm is partial Tucker decomposition with a JL-rotated
-residual. Concretely, for each layer's K (and V) tensor of shape
-`(m, T, dh)`:
-
-1. **Pin** the head/layer mode (`m` axis) — ST-HOSVD truncates only the
-   token (`T`) and feature (`dh`) modes. The paper shows pinning
-   doesn't lose accuracy (Appendix B.2) and is 2.4-3.0× faster than
-   full HOOI.
-
-2. **Truncate** to ranks `(r_T, r_d)` chosen by the joint allocator.
-   Cost in bytes: `(m·r_T·r_d + T·r_T + dh·r_d)·c` (Eq. 1).
-
-3. **JL-rotate the residual** `R = X - X̂`, then **uniformly quantize**
-   at `b` bits. The JL rotation makes the residual's energy uniform
-   across dimensions, so uniform `b`-bit quantisation gives roughly
-   uniform `b`-bit error.
-
-4. **Allocate** `(r_T, r_d, b)` per-(K, V) cell by Lagrangian
-   bisection. Each cell's grid `(r_T, r_d, b)` is enumerated
-   independently; `λ` is found by bisection to hit the global byte
-   budget. In the paper's reported synthetic regimes, this can reach a
-   near-lossless 2–3× "free zone" without per-cell hyperparameter tuning;
-   validate quality for your model and workload before deployment.
-
-See [research/math.md](research/math.md) for the equations,
-[research/algorithm.md](research/algorithm.md) for the code walkthrough,
-and [research/free_zone.md](research/free_zone.md) for when it works.
-
-## What's not in scope
-
-- **Encoder-decoder models.** Works on the cache level but the allocator
-  assumes a single `(m, T, dh)` layout per cell. Cross-attention KV
-  caches don't fit that pattern.
-- **Training.** JoLT is inference-only. The cache writer doesn't
-  track gradients; don't enable compression during a training loop.
-- **Multi-modal / state-space.** The cache layout assumes a standard
-  transformer attention cache. Mamba and similar don't have one.
-- **Custom CUDA kernels.** The library ships a real Triton kernel
-  for the fused Tucker reconstruction. A hand-written CUDA kernel
-  could buy 2-3× more on NVIDIA, but isn't shipped.
-
-See [research/paper_notes.md](research/paper_notes.md) for the full
-list of caveats.
+- Cross-layer budget sharing: allocation is per layer (K and V jointly).
+- Encoder-decoder, cross-attention and state-space caches.
+- Training: compression is an inference-time cache transform.
+- Hardware claims beyond CPU and Apple MPS: CUDA, Triton and vLLM have no
+  recorded hardware run.

@@ -1,21 +1,18 @@
-# Researcher notes
+# Research notes
 
-These documents cover the algorithm, math, and reproduction details. They
-are aimed at people who want to understand *why* JoLT works and how to
-extend or modify it.
+- [Algorithm walkthrough](algorithm.md): JoLT step by step against the code,
+  including the rotation fix, the exact cost model, per-cell noise
+  calibration and the closed-loop check.
+- [Measured results](results.md): reconstruction error, memory and speed on
+  captured GPT-2 K/V, with provenance and an honest reading.
+- [Extending JoLT](extending.md): the variation points (decomposer,
+  allocator, rotation, storage backend) and how to use them.
 
-## Contents
-
-- [Math](math.md) — restating the paper's Eqs. 1-4 in our notation.
-- [Algorithm walkthrough](algorithm.md) — end-to-end JoLT + FlashJoLT.
-- [Spectral motivation](spectral_motivation.md) — what the paper calls
-  "spectral structure".
-- [Comparison with baselines](comparison_with_baselines.md) — Palu, xKV,
-  KIVI, TurboQuant.
-- [Free zone](free_zone.md) — the near-lossless regime and its
-  boundaries.
-- [Ablations](ablations.md) — A1-A5 from paper Section 7.
-- [Extending](extending.md) — TT, t-SVD, etc.
-- [Reproduction notes](reproduction_notes.md) — how the paper's numbers
-  were obtained and what we tested locally.
-- [Paper notes](paper_notes.md) — caveats and limitations.
+The method is described in
+[Krishnan & Schulz (2026), arXiv:2607.12550](https://arxiv.org/abs/2607.12550).
+This implementation follows its structure (partial Tucker, a rotated
+quantised residual, a Lagrangian allocator) but differs in details that are
+documented in the walkthrough: an exact byte model, noise calibrated with the
+real codec on each cell, rank `(0, 0)` as a candidate, a closed-loop fallback,
+and per-layer (not cross-layer) allocation. Numbers in these docs are
+measurements of this code, not reproductions of the paper's tables.

@@ -1,86 +1,93 @@
 # Debugging
 
-## Enable verbose logging
+## Turn on logging
+
+kvfold never configures logging itself. In an application:
 
 ```python
 import logging
 
-logging.basicConfig(level=logging.INFO, format="%(levelname)s %(name)s: %(message)s")
-
-# kvfold-specific debug
+logging.basicConfig(level=logging.WARNING, format="%(levelname)s %(name)s: %(message)s")
 logging.getLogger("kvfold").setLevel(logging.DEBUG)
 ```
 
-You should see allocator decisions (`lambda_star`, `achieved_ratio`),
-compression timings and model-scoped cache-hook dispatch.
+From the CLI, pass `--log-level DEBUG` before the command. At `DEBUG` you see
+allocator plans (target and achieved ratio, predicted error, picks), tensor
+shapes and cache stores; at `INFO`, session start, compressor creation,
+benchmark progress and JoLT's closed-loop switch to a residual-only plan.
 
-## Inspect a Cache
+## See what JoLT chose
 
 ```python
-from kvfold import Cache
+import torch
 
-cache = ...  # wherever you got it
-cache.stats()  # bytes_original, bytes_compressed, n_layers
-print(cache.metadata_)  # Meta
-m = cache.metadata_
-for entry in m.layers:
+from kvfold import Compressor
+
+torch.manual_seed(0)
+key, value = torch.randn(4, 96, 32), torch.randn(4, 96, 32)
+compressor = Compressor.create("jolt", ratio=4.0)
+compressor.compress(key, value)
+
+record = compressor.history()[-1]
+print(record.to_dict())   # bytes, ratio, compress_ms, key_pick/value_pick = (r_token, r_feature, bits)
+```
+
+## Inspect a cache store
+
+```python
+import torch
+
+from kvfold import Cache, Compressor
+
+cache = Cache(Compressor.create("jolt", ratio=3.0))
+cache.store(0, torch.randn(4, 64, 32), torch.randn(4, 64, 32))
+print(cache.stats())      # n_layers, bytes_original, bytes_compressed, bytes_resident, ...
+for entry in cache.metadata().layers:
     print(entry.layer, entry.kind, entry.r_token, entry.r_feature, entry.bits)
 ```
 
-## Inspect a compressor's stats
+## Time a block
 
 ```python
-from kvfold import Jolt
+import torch
 
-comp = Jolt(ratio=3.0)
-kp, vp = comp.compress(K, V)
-print(comp.stats())
-# {'method': 'jolt', 'history_size': 1, ...}
+from kvfold import Compressor
+from kvfold.runtime import Profile
+
+key = value = torch.randn(4, 64, 32)
+compressor = Compressor.create("int4")
+profile = Profile()
+with profile.record("compress", bytes_in=2 * key.numel() * key.element_size()):
+    compressor.compress(key, value)
+print(profile.summary())
 ```
 
-## Profile a session
+## Is compression active on a model?
 
-```python
-from kvfold.runtime.profile import Profile
+```python-skip
+from kvfold import HF
 
-prof = Profile()
-with prof.record("compress_one", bytes_in=K.numel() * K.element_size()):
-    kp, vp = comp.compress(K, V)
-print(prof.summary())
+session = Compression.enable(model, "int8", ratio=2.0)
+print(session.active, HF.is_active(model))     # True True
+print(session.adapter.state())                 # immutable AdapterState snapshot
+session.disable()
+print(session.active, HF.is_active(model))     # False False
 ```
-
-## Verify the DynamicCache patch is active
-
-```python
-import transformers.cache_utils as cu
-
-print("DynamicCache class:", cu.DynamicCache)
-# Should print <class 'kvfold.adapter.huggingface.HF.enable.<locals>.KvCompressCache'>
-# after enable_compression.
-```
-
-If it prints the original `DynamicCache`, the patch wasn't installed
-(probably because the model was loaded before `enable_compression` was
-called, or a transformers-internal import happened before the patch).
-Re-import transformers and try again.
 
 ## Common pitfalls
 
-- **Reading the patched class via `from … import DynamicCache`.** Use
-  `transformers.cache_utils.DynamicCache` to see the live symbol.
-- **Calling `model.eval()` after `enable_compression`.** The patch
-  survives mode changes, but if you reassign the model (e.g. via
-  `torch.compile`) the cache may be re-created.
-- **Disabling in the middle of generation.** The patched DynamicCache
-  will be replaced and in-flight reads will fail. Always disable between
-  generations.
+- **Disabling mid-generation.** Disable between `generate` calls, not inside
+  a streaming loop.
+- **Reusing a cache object across enable/disable.** Let `generate` build a
+  new cache after toggling compression.
+- **Comparing K and V errors separately.** JoLT trades value error for key
+  error when keys carry more energy; compare the energy-weighted combined
+  error.
+- **Benchmarking on Gaussian data.** It has a flat spectrum and hides how the
+  methods behave on real caches; capture K/V with `kvfold capture`.
 
 ## Reporting a bug
 
-Please open an issue with:
-
-- `kvfold --version` output.
-- Python, PyTorch, transformers versions
-  (`python -c "import torch, transformers; print(torch.__version__, transformers.__version__)"`).
-- Hardware (CPU / GPU / MPS).
-- Minimal reproduction script.
+Open an issue with the output of `kvfold version`, your Python, PyTorch and
+Transformers versions, hardware (CPU, CUDA GPU or MPS) and a minimal
+reproduction.

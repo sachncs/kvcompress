@@ -1,120 +1,78 @@
 # Style guide
 
-## Python style
+## Naming
 
-- **Version:** Python 3.11+. No compatibility shims for older versions.
-- **Type hints:** full annotations on every public symbol. Internal
-  helpers may use less strict types.
-- **Dataclasses:** preferred over `NamedTuple` or plain dicts for any
-  record with > 2 fields.
-- **Imports:** `from X import name` over `from X import *`. No relative
-  imports across packages.
-- **Logging:** one module-level logger per file:
-  `log = logging.getLogger(__name__)`. Use `log.info`/`log.debug`,
-  never `print()` in library code.
+- **No leading-underscore names.** Not for methods (`def _helper`), not for
+  attributes (`self._lock`), not for module globals (`_REGISTRY`), not for
+  import aliases. Dunders (`__init__`) and the throwaway `_` are fine.
+  `scripts/check_conventions.py` enforces this in CI.
+- **One-word class names where they read well** (`Cache`, `Pool`, `Jolt`,
+  `Bisect`); no `-Manager`, `-Helper`, `-Factory` suffixes.
+- **Spell things out**: `key_payload`, not `kp`; `features`, not `d`, except
+  where a docstring maps the code to a formula.
+- **No compatibility aliases.** A rename is an explicit break recorded in the
+  [migration guide](../user/migration.md) and the changelog, with every
+  in-repository caller updated.
 
-## Linting and formatting
+## Classes over free functions
 
-We use [`ruff`](https://docs.astral.sh/ruff/) for both lint and format:
+Inside `kvfold/` there are no module-level functions except a package's
+`__getattr__` (for lazy imports) and `@triton.jit` kernels. Behaviour lives on
+the class it belongs to, as a method, `classmethod` or `staticmethod`:
+`TargetMemory(0.25).ratio` instead of a free parsing function,
+`Compressor.create` instead of a factory function. The convention checker
+enforces this too.
 
-```bash
-ruff check kvfold tests examples scripts
-ruff format --check kvfold tests examples scripts
-```
-
-Configuration is in `pyproject.toml` and `ruff.toml`. The CI gate fails
-on any `ruff check` warning.
-
-## Type checking
-
-We use `mypy` in non-strict mode (the surface area is large; strict
-mode is too brittle for our pace). Public symbols should still be fully
-annotated. CI runs:
-
-```bash
-mypy kvfold
-```
-
-Google-style docstrings are checked with `pydocstyle`. Module docstrings,
-package marker modules, and constructors are excluded because their public
-contract is documented by the containing class or package surface:
-
-```bash
-pydocstyle --convention=google --match='.*\\.py' \
-  --add-ignore=D100,D104,D105,D107 kvfold
-```
+Configuration is a dataclass. Compressors are keyword-only dataclasses whose
+fields are their options, so `Compressor.options(method)` and validation in
+`__post_init__` are the single source of truth.
 
 ## Docstrings
 
-Google-style docstrings on every public class, method, and function.
-Module-level docstrings describe the file's purpose in one sentence plus
-optional longer description.
+Google style, checked by `pydocstyle --convention=google` (module, package,
+magic-method and `__init__` docstrings exempt). Every public class documents
+its `Attributes:`, every public method its `Args:`, `Returns:` and
+`Raises:` where they apply. The API reference is rendered from these
+docstrings by mkdocstrings, so write them for readers of the website.
 
-```python
-def compress(
-    self,
-    key: torch.Tensor,
-    value: torch.Tensor,
-) -> tuple[Payload, Payload]:
-    """Compress a (key, value) pair into two payloads.
+State tensor shapes explicitly: `(m, T, dh)` for a cell, `(m·T, dh)` for its
+flattened view.
 
-    Args:
-        key: tensor of shape ``(m, T, dh)`` where ``m`` merges head and
-            layer, ``T`` is the token axis, ``dh`` is per-head feature dim.
-        value: same shape as ``key``.
+## Logging
 
-    Returns:
-        Two payloads: (key payload, value payload).
+- Every module creates `log = logging.getLogger(__name__)`.
+- The library never adds handlers or calls `logging.basicConfig`;
+  `kvfold/__init__.py` attaches a single `logging.NullHandler`. The CLI's
+  `--log-level` is the only place handlers are configured.
+- Levels: `DEBUG` for per-call detail (allocator plans, shapes), `INFO` for
+  lifecycle events (session started, benchmark written, JoLT falling back to
+  residual-only), `WARNING` for recoverable surprises. Errors raise; they are
+  not logged and swallowed.
+- Use `%`-style arguments (`log.debug("x=%d", x)`), not f-strings, so
+  disabled levels cost nothing.
 
-    Raises:
-        ValueError: if K and V have different shapes or non-3-D layouts.
-    """
+## Types and formatting
+
+- Python 3.11+, `from __future__ import annotations` in every module.
+- `ruff check` and `ruff format` (line length 100); `mypy kvfold`.
+- Prefer frozen dataclasses for values and explicit `ClassVar` annotations
+  for class-level constants and catalogues.
+
+## State and randomness
+
+- No hidden global mutable state. The two process-wide objects, the
+  compressor catalogue and the projection cache, are explicit, documented and
+  thread-safe.
+- Anything random takes a seed and uses its own `torch.Generator`; never
+  consume the caller's global RNG stream.
+
+## Commits
+
+[Conventional Commits](https://www.conventionalcommits.org/), one logical
+change per commit, imperative mood:
+
+```text
+fix(jl): orthonormalise projections so the residual codec inverts exactly
+refactor(core): dataclass compressor registry, exact rate-distortion allocator
+docs: rewrite the user guide for the 0.3 API
 ```
-
-## Tensor shapes
-
-Always document the shape with the einsum letters the algorithm uses
-(see `core/tucker.py`). The convention is:
-
-- `m` — merged head × layer count.
-- `T` — token axis length.
-- `dh` — per-head feature dim.
-- `rT` — token-mode rank.
-- `rd` — feature-mode rank.
-
-## No global state
-
-Pass dependencies explicitly. The only allowed exception is the JL
-projection cache (`core/jl._PROJECTION_CACHE`) which is keyed by
-shape+seed and shared across the process for performance.
-
-## Commit messages
-
-Short imperative summary, then an optional body. Examples:
-
-```
-feat: add q_cap auto-decoder for Flash
-fix: clamp barycentric coordinates to [0,1]
-docs: regenerate API reference from source
-refactor: extract AABB tree to dedicated module
-test: add fixtures for Worsey-Farin splits
-chore: bump ruff to 0.6.x
-```
-
-Atomic commits — one logical impact per commit. A milestone may span
-many commits.
-
-## Visibility and semi-private naming
-
-- Public classes, functions, properties, and constructor arguments are part of
-  the supported API and require Google-style docstrings and tests.
-- Implementation state, locks, registries, rollback bookkeeping, and helper
-  functions use a leading underscore (`_lock`, `_entries`, `_restore_state`).
-- Do not add public compatibility aliases. If an API must change, make the
-  break explicit in the migration guide and update every in-repository caller.
-- Prefer immutable snapshots (`AdapterState`, metric snapshots, descriptors)
-  over exposing mutable internal state to callers.
-
-The CI convention check rejects public `self.lock`, `self.pool`,
-`self.saved_cpu`, `self.saved_cuda`, and `self.store` assignments. New internal
-state should use a leading underscore from its first introduction.

@@ -8,31 +8,39 @@ We follow [Semantic Versioning](https://semver.org/):
 - **Minor** (0.X.0): new features, backward-compatible.
 - **Patch** (0.0.X): bug fixes.
 
-The current version is in `kvfold/__init__.py`:
+The version lives in both `pyproject.toml` and `kvfold/__init__.py`; keep them equal:
 
 ```python
-__version__ = "0.2.0"
+__version__ = "0.3.0"
 ```
 
 ## Pre-release checklist
 
-1. `ruff check kvfold tests examples scripts` — no warnings.
-2. `ruff format --check kvfold tests examples scripts` — formatted.
-3. `mypy kvfold` — no errors.
-4. `pytest -m "not slow and not integration and not gpu"` — all pass.
-5. `uv run pytest -m integration` — all network integration tests pass.
-6. `uv run pytest -m gpu` — required before making CUDA/Triton claims, on a
+1. `uv run ruff check kvfold tests examples scripts`: no warnings.
+2. `uv run ruff format --check kvfold tests examples scripts`: formatted.
+3. `uv run mypy kvfold`: no errors.
+4. `uv run pytest -m "not slow and not integration and not gpu"`: all pass.
+5. `uv run pytest -m integration`: all network integration tests pass.
+6. `uv run pytest -m gpu`: required before making CUDA/Triton claims, on a
    documented GPU environment.
-7. `uv run pytest --cov=kvfold --cov-report=term-missing` — coverage ≥ 90%.
-8. `kvfold validate` — runs cleanly.
-9. `scripts/reproduce_paper_numbers.sh` — JSON outputs land in `results/`.
+7. `uv run pytest --cov=kvfold --cov-report=term-missing`: coverage at least 90%.
+8. `uv run python scripts/check_conventions.py` and
+   `uv run python scripts/check_doc_links.py` pass.
+9. `uv run --frozen --with "mkdocstrings[python]" --with mkdocs-material mkdocs build --strict`
+   passes and `uv run pytest tests/docs` executes every documentation block.
+10. `kvfold validate` runs cleanly.
+11. If benchmark numbers changed, regenerate `results/*.json`, then update
+    `results/README.md` and `docs/research/results.md` from them (never edit
+    numbers by hand).
+12. `CHANGELOG.md` has a dated section with Breaking / Fixed / Added /
+    Removed entries, and `docs/user/migration.md` covers every break.
 
 ## Commit & tag
 
 ```bash
 git checkout master
 git pull
-# Bump version in __init__.py
+# Bump the version in pyproject.toml and kvfold/__init__.py
 git commit -am "release: 0.X.0"
 git tag v0.X.0
 git push origin master --tags

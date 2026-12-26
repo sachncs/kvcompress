@@ -2,96 +2,85 @@
 
 ## Layout
 
-- `tests/unit/` — fast tests, no network, no model downloads.
-- `tests/integration/` — tests that download a pinned real HF model revision (GPT-2).
-- `tests/property/` — Hypothesis property tests.
-- `tests/fixtures/` — shared fixtures.
+| Path | What |
+|---|---|
+| `tests/unit/core/` | compressors, allocator, quantiser, residual codec, rotations, SVD, Tucker, registry; contract and property tests |
+| `tests/unit/store/`, `tests/unit/bench/`, `tests/unit/paper/` | storage, benchmarks, perplexity |
+| `tests/unit/*.py` | adapters, CLI, errors, runtime, kernels, vLLM, conventions |
+| `tests/integration/` | GPT-2 generation, cache residency, Apple MPS (marked `integration` / `mps`) |
+| `tests/docs/` | runs every Python block in `README.md` and `docs/` |
+| `tests/fixtures/kv/` | captured GPT-2 K/V (`gpt2.safetensors`) and its provenance (`gpt2.json`) |
 
-## Conventions
+Markers: `slow`, `integration` (downloads a model), `gpu` (CUDA), `mps`
+(Apple MPS). The default CI selection is
+`-m "not slow and not integration and not gpu"`.
 
-- File naming: `<module>_test.py` for unit tests;
-  `test_<integration_target>.py` for integration tests.
-- One assertion concept per test.
-- Mark slow / integration / GPU tests with `@pytest.mark.<marker>`.
-- Coverage of `kvfold/` is gated at ≥ 90% in CI.
+## Contract tests
+
+`tests/unit/core/contract_test.py` pins what users rely on, independent of
+internals, on synthetic tensors and on the GPT-2 fixture:
+
+- the requested ratio is honoured for K and V together (never exceeded, not
+  wasted);
+- error does not fall as compression rises;
+- at equal or fewer bytes JoLT is at least as accurate as every quantisation
+  and low-rank baseline;
+- `Compressor.decode` reproduces `restore` from the payload alone.
+
+When an algorithm change breaks a contract test, the change is wrong or the
+contract needs a documented revision; do not loosen tolerances silently.
+
+## Property tests
+
+`tests/unit/core/property_test.py` uses Hypothesis over every method in
+`Compressor.available()`:
+
+- restore preserves shape and dtype, and byte accounting is exact;
+- the same seed and input give bit-identical payloads;
+- payloads survive a safetensors/JSON round trip and decode to exactly what
+  `restore` returns;
+- allocating methods meet their target ratio whenever it is feasible.
+
+A new compressor is picked up automatically, so it must satisfy all of them.
+
+## Regression tests for fixed bugs
+
+Every bug fix lands with a test that fails on the old code. Examples: the
+rotation tests in `tests/unit/core/jl_test.py` and
+`tests/unit/core/residual_test.py` assert orthogonality, exact inversion and
+bit-width-bounded codec error (they fail on the pre-0.3 non-orthogonal
+projection); the budget tests assert that `CostModel` equals
+`Payload.bytes_compressed`.
+
+## Documentation tests
+
+`tests/docs/docblocks_test.py` extracts every ` ```python ` block from
+`README.md` and `docs/**/*.md` and executes it in a fresh namespace with the
+repository root as working directory and `HF_HUB_OFFLINE=1`. Blocks that load
+GPT-2 run only when it is already in the local Hugging Face cache and are
+skipped otherwise. Mark code that needs another model, a GPU or the network
+as ` ```python-skip `.
 
 ## Running
 
 ```bash
-# Unit only — fast, run on every save.
-uv run pytest -m "not slow and not integration and not gpu"
-
-# All tests.
-uv run pytest
-
-# Coverage report.
+uv run pytest -m "not slow and not integration and not gpu"   # what CI runs
+uv run pytest tests/unit/core -q                               # one package
+uv run pytest tests/docs -q                                    # documentation blocks
+uv run pytest -m integration                                   # downloads GPT-2
 uv run pytest --cov=kvfold --cov-report=term-missing
-```
-
-## Property tests
-
-We use [Hypothesis](https://hypothesis.readthedocs.io/) for property
-testing. Common patterns:
-
-```python
-from hypothesis import given, strategies as st
-
-
-@given(st.integers(min_value=2, max_value=8), st.integers(min_value=4, max_value=16))
-def test_int_quant_roundtrip_property(bits, last):
-    torch.manual_seed(0)
-    x = torch.randn(8, last) * 4.0
-    q = IntQuantizer(bits=bits, symmetric=True, per_channel=True)
-    packed, scale, zp = q.quantize(x)
-    x_hat = q.dequantize(packed, scale, zp)
-    err = (x - x_hat).abs().max().item()
-    bin_size = x.abs().amax().item() / q._qmax
-    assert err <= bin_size + 1e-3
-```
-
-Property tests are best for invariants like round-trip bounds; use unit
-tests for specific behaviours and edge cases.
-
-## Fixtures
-
-Session-scoped fixtures live in `tests/integration/conftest.py` and
-download the model once per test run.
-
-```python
-@pytest.fixture(scope="session")
-def gpt2_model_with_pad():
-    from transformers import GPT2LMHeadModel, GPT2Tokenizer
-
-    tok = GPT2Tokenizer.from_pretrained("gpt2")
-    tok.pad_token = tok.eos_token
-    model = GPT2LMHeadModel.from_pretrained("gpt2")
-    model.eval()
-    return tok, model
-```
-
-## Mocking Hugging Face
-
-For unit tests that exercise the adapter without a real model, use the
-`_FakeModel` pattern from `tests/unit/adapter_test.py`:
-
-```python
-class _FakeModel:
-    def __init__(self, model_type="llama"):
-        class _Config:
-            pass
-
-        self.config = _Config()
-        self.config.model_type = model_type
-
-        class _GenConfig:
-            cache_implementation = None
-
-        self.generation_config = _GenConfig()
 ```
 
 ## Coverage
 
-The CI gate fails if coverage falls below 90%. The fast gate excludes optional
-benchmark/research entry points and vLLM/Triton backends; those paths require
-the separate integration/GPU jobs and must not be treated as covered by the
-unit-test percentage.
+The gate is 90% line coverage of `kvfold/` (`coverage report
+--fail-under=90`). `kvfold/bench`, `kvfold/paper`, the vLLM adapters and the
+Triton kernel are omitted from the measurement because they need optional
+dependencies or hardware; they still have their own tests.
+
+## Fixtures
+
+`tests/conftest.py` provides seeded K/V fixtures (`tiny_kv`, `medium_kv`,
+`large_kv`, `kv_factory`) and `compressor_factory`. Prefer the captured GPT-2
+fixture when a test is about quality: Gaussian data has a flat spectrum and
+says little about real caches.

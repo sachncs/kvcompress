@@ -1,51 +1,62 @@
 # FAQ
 
-### Does JoLT work with encoder-decoder models?
+### Is this the paper authors' code?
 
-The DynamicCache interception in `enable_compression` patches
-encoder-decoder caches too, but the allocator and reconstruction have
-been validated only on decoder-only models. Encoder-decoder cross
-attention has a different shape pattern; use `method="identity"` if you
-hit issues.
+No. It is an independent re-implementation of arXiv:2607.12550. Behaviour and
+numbers can differ from the paper; this documentation reports only what this
+code measures.
 
-### Does JoLT work with sliding-window attention (Mistral)?
+### Does JoLT allocate bytes across layers?
 
-Yes. The DynamicCache subclass doesn't care about the window logic —
-HF's cache layer handles eviction; we only compress what survives.
+No. Each layer gets the budget `bytes_original / ratio`, shared between its
+keys and values in proportion to how much error each would add. Cross-layer
+allocation is not implemented.
 
-### Can I quantize at a different precision than the model?
+### Why does JoLT lose to `int8` at 2x?
 
-The compressor stores factors in fp16 by default. Override with
-`factor_dtype=torch.bfloat16` (or `torch.float32`) on the compressor
-constructor if you want different precision. (Currently exposed via the
-direct API; pass through `enable_compression(..., factor_dtype=...)`.)
+`int8` with per-channel scales is 1.997x on float16 input, just under 2x.
+JoLT's budget at exactly 2x is a little smaller than `int8`'s bytes, so it
+cannot store 8-bit codes for everything. Use `int8` if 2x is what you want.
 
-### How does JoLT compare to H2O / SnapKV / StreamingLLM?
+### Is the KV cache low rank?
 
-Those are *eviction* methods (drop low-importance tokens). JoLT is a
-*compression* method (represent every token more cheaply). The two are
-complementary; you could run eviction first and then compress what
-remains.
+On captured GPT-2 small K/V of non-repetitive text, not strongly: a plain
+truncated SVD at 2x already has relative errors of 0.30 to 0.55
+(`results/reconstruction.json`). JoLT's gains come from combining a small
+number of factors with a quantised residual and from allocating between K and
+V, not from the cache being low rank.
 
-### Where's the paper's perplexity reproduction?
+### Can JoLT be worse than plain quantisation?
 
-See `docs/research/reproduction_notes.md`. The numbers in the paper's
-Table 1 (Mistral-7B, LLaMA-2-13B) require a GPU box with ≥40 GB and the
-respective model weights, neither of which is reproducible in this repo's
-CI. We do provide:
+Not at equal bytes: rank `(0, 0)` is rotated quantisation, and after encoding
+JoLT compares its measured error with the exactly measured best
+residual-only allocation at the same budget and keeps the better. It can be
+worse than a quantiser that uses slightly more bytes (for example `int4` at
+3.99x against JoLT at 4.03x).
 
-- Reconstruction fidelity at 2× on synthetic K/V that mimics Mistral's
-  spectrum (`scripts/run_table2_reconstruction.py`).
-- Algorithm correctness tests (`tests/unit/`).
-- End-to-end integration tests on GPT-2 (`tests/integration/test_gpt2.py`).
+### Does it work with encoder-decoder models or Mamba?
 
-### Does JoLT work with FlashAttention?
+No. The integration targets decoder-only Transformers models that use
+`DynamicCache` through the `_prepare_cache_for_generation` hook.
 
-Yes, transparently. The HF adapter patches `DynamicCache`; attention
-implementation is independent.
+### Does it work with sliding-window attention?
 
-### How do I support a non-standard model cache?
+The compressed cache mirrors Transformers' sliding-window layers: it returns
+the current window and persists `window - 1` states. Only GPT-2 has
+integration tests.
 
-Add a dedicated serving adapter implementing the lifecycle in
-`kvfold.adapter.base.Adapter`. The core Hugging Face path is intentionally
-model-agnostic and does not maintain no-op family shims.
+### Does it work with FlashAttention?
+
+Attention receives ordinary reconstructed tensors, so any attention
+implementation works; nothing is fused into attention.
+
+### Where is the perplexity reproduction?
+
+`kvfold perplexity` (class `kvfold.paper.PerplexityBenchmark`) measures
+WikiText-2 perplexity at each ratio. No perplexity results are committed.
+
+### How do I add my own method?
+
+Subclass `Compressor` as a keyword-only dataclass with a `method` class
+variable; it registers itself. See
+[Adding a compressor](../dev/adding_a_compressor.md).

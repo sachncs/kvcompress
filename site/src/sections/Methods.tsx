@@ -65,11 +65,11 @@ export function Methods() {
           <div className="mx-auto mt-10 max-w-3xl rounded-2xl bg-white/[0.02] p-5 ring-1 ring-white/[0.06] light:bg-ink-900/[0.03] light:ring-ink-900/[0.06]">
             <pre className="code overflow-x-auto text-ink-200 light:text-ink-800">
               <code>
-                <span className="text-accent-300 light:text-accent-600">enable_compression</span>(model, method=
+                <span className="text-accent-300 light:text-accent-600">Compression.enable</span>(model,{' '}
                 <span className="text-emerald-300 light:text-emerald-600">"flash"</span>, ratio=
                 <span className="text-amber-300 light:text-amber-600">3.0</span>)
                 {'\n'}
-                <span className="text-accent-300 light:text-accent-600">enable_compression</span>(model, method=
+                <span className="text-accent-300 light:text-accent-600">Compressor.create</span>(
                 <span className="text-emerald-300 light:text-emerald-600">"int4"</span>, per_channel=
                 <span className="text-amber-300 light:text-amber-600">True</span>)
               </code>

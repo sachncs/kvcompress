@@ -5,105 +5,77 @@
 ```bash
 git clone https://github.com/sachncs/kvcompress
 cd kvcompress
-uv sync --locked --extra dev --extra bench --extra docs
+uv sync --locked --extra dev
 ```
 
-This installs into the project-managed `.venv`:
+Add `--extra bench`, `--extra paper` or `--extra docs` as needed. Run every
+tool through `uv run` (or `uv run --frozen` to forbid lockfile changes).
 
-- The package in editable mode.
-- Test dependencies (`pytest`, `pytest-cov`, `hypothesis`).
-- Lint/format (`ruff`) and type check (`mypy`).
-- Google-style docstring and convention checks (`pydocstyle`).
-- Documentation (`mkdocs`).
-- Benchmark extras (`matplotlib`, `pandas`, `datasets`).
-
-## Running tests
-
-```bash
-# Fast unit tests only (no model downloads).
-uv run pytest -m "not slow and not integration and not gpu"
-
-# All tests including integration.
-uv run pytest
-
-# Coverage.
-uv run pytest --cov=kvfold --cov-report=term-missing
-```
-
-The first run downloads a 500 MB GPT-2 model for the integration test
-fixtures. Subsequent runs use the cached copy.
-
-## Lint, format, type-check
+## The gate
 
 ```bash
 uv run ruff check kvfold tests examples scripts
 uv run ruff format --check kvfold tests examples scripts
 uv run mypy kvfold
-uv run pydocstyle --convention=google --match='.*\\.py' --add-ignore=D100,D104,D105,D107 kvfold
-uv run python scripts/check_conventions.py
+uv run pydocstyle --convention=google --match='.*\.py' --add-ignore=D100,D104,D105,D107 kvfold
+uv run python scripts/check_conventions.py      # no leading-underscore names, no free functions
+uv run python scripts/check_doc_links.py        # relative Markdown links resolve
+uv run pytest -m "not slow and not integration and not gpu" --cov=kvfold
+uv run coverage report --fail-under=90
 ```
 
-These three are also run by GitHub Actions on every push.
+CI (`.github/workflows/ci.yaml`) runs the same checks on Ubuntu and macOS for
+Python 3.11 to 3.13.
+
+## Integration tests
+
+`pytest -m integration` downloads GPT-2 (pinned revision) on first use;
+`pytest -m mps` needs Apple Silicon. `HF_HUB_OFFLINE=1` keeps runs offline
+once the model is cached.
+
+## Building the documentation
+
+The site is built with MkDocs Material and mkdocstrings. The API reference
+pages (`docs/reference/`) are generated from the docstrings, so they need the
+`mkdocstrings[python]` plugin in addition to the `docs` extra:
+
+```bash
+uv run --frozen --with "mkdocstrings[python]" --with mkdocs-material mkdocs build --strict
+uv run --frozen --with "mkdocstrings[python]" --with mkdocs-material mkdocs serve
+```
+
+The build writes to `build/docs/`. `--strict` turns every warning (broken
+link, page missing from the nav, unresolved docstring reference) into an
+error. The Pages workflow publishes the result under `/docs/` next to the
+marketing site.
+
+`tests/docs/docblocks_test.py` executes every ` ```python ` block in
+`README.md` and `docs/`. Use ` ```python-skip ` for code that needs a model
+other than the cached GPT-2, a GPU or network access, and ` ```text ` for
+shell transcripts or historical (0.2) code.
 
 ## Project layout
 
-```
+```text
 kvfold/
-├── __init__.py               # Lazy-export public surface (LAZY_EXPORTS)
-├── api.py                    # enable_compression + CompressionHandle
-├── cli.py                    # Typer app
-├── config.py                 # Typed config objects + MethodConfigRegistry
-├── errors.py                 # Error hierarchy
-├── adapter/
-│   ├── base.py
-│   ├── huggingface.py        # HF adapter + DynamicCache interception
-│   ├── vllm.py               # vLLM Shape A: export_kv / import_kv
-│   └── vllm_offload.py       # VLLM Shape B: Offload
-├── core/
-│   ├── base.py               # Compressor ABC + Payload + Stats
-│   ├── identity.py           # Pass (passthrough baseline)
-│   ├── low.py                # Low (matrix SVD baseline)
-│   ├── int_quant.py          # IntQuant (per-channel int quantisation)
-│   ├── float_cast.py         # FloatCast (dtype-halving)
-│   ├── float8.py             # Float8 (IEEE E4M3/E5M2)
-│   ├── quant.py              # int/fp quantiser primitives + bit-packing
-│   ├── residual.py           # encode/decode residual
-│   ├── tucker.py             # partial ST-HOSVD + reconstruction
-│   ├── svd.py                # Decomposer (Exact + Randomized)
-│   ├── jl.py                 # Johnson-Lindenstrauss projections + cache
-│   ├── budget.py             # Bisect + Greedy allocators
-│   ├── dispatch.py           # Compressor dispatcher + registry
-│   ├── jolt.py               # Jolt
-│   ├── flash.py              # Flash (randomised mode-1)
-│   └── builtins.py           # wires concrete compressors into the dispatcher
-├── store/
-│   ├── compress.py           # Cache
-│   ├── manager.py            # Pool facade
-│   └── metadata.py           # Meta + LayerMeta
-├── runtime/
-│   ├── pool.py               # MemoryPool
-│   └── profile.py            # CompressionProfiler
-├── kernel/
-│   └── triton/
-│       └── tucker.py         # Fused Triton kernel (PyTorch fallback)
-└── bench/
-    ├── memory.py             # Bytes-per-method sweep
-    ├── table2.py             # Paper Table 2 reproduction
-    ├── speed.py              # Compress / decompress wall-time
-    └── plot.py               # Matplotlib bar charts
-
+  __init__.py        eager core exports, lazy integration exports, NullHandler
+  api.py             Compression, TargetMemory
+  cli.py             Typer Cli class: version, validate, benchmark, perplexity, profile, compress, capture
+  errors.py          KVCompressError hierarchy
+  core/              compressors, allocator, quantiser, residual codec, rotations, SVD, Tucker
+  store/             Cache, Pool, Meta/LayerMeta, CacheBackend port
+  adapter/           Adapter base and CompressionStats, HF, VllmBridge, Offload
+  runtime/           Profile, Seed
+  kernel/triton/     optional fused Tucker reconstruction
+  bench/             Benchmark classes, KvSample, KvCapture, Provenance, Reporter, Plotter
+  paper/             PerplexityBenchmark
 tests/
-├── unit/
-├── integration/
-├── property/
-├── regression/
-└── fixtures/
-
-scripts/                      # run_table2_reconstruction, run_memory_benchmark, etc.
-examples/                     # Jupyter-friendly demos
-docs/
-├── user/
-├── dev/
-├── research/
-└── bench/
+  unit/              per-package unit, contract and property tests
+  integration/       GPT-2 and MPS tests (marked)
+  docs/              executes documentation code blocks
+  fixtures/kv/       captured GPT-2 K/V and its provenance
+scripts/             convention and link checkers, fixture capture, reproduction script
+examples/            runnable scripts
+docs/                this site
+site/                the Vite + React landing page
 ```

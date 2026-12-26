@@ -2,10 +2,9 @@ export const site = {
   name: 'kvfold',
   tagline: 'Universal plug-and-play KV cache compression.',
   description:
-    'kvfold compresses the KV cache of any decoder-only LLM with a single function call. JoLT, Flash, int4, fp8 — every modern strategy behind one tiny, unified interface.',
+    'kvfold compresses the KV cache of decoder-only LLMs: JoLT, Flash, integer, FP8 and low-rank baselines behind one Compressor interface, with measured, reproducible trade-offs.',
   repo: 'sachncs/kvcompress',
   author: 'sachin',
-  authorEmail: 'sachncs@gmail.com',
   license: 'Apache-2.0',
   paper: {
     title: 'A JoLT for the KV Cache: Near-Lossless KV Cache Compression via Joint Tucker and JL-Residual Allocation for LLMs',
@@ -25,7 +24,7 @@ export const navLinks = [
 ];
 
 export const hero = {
-  eyebrow: 'v0.2.0 · Open Source · Apache-2.0',
+  eyebrow: 'v0.3.0 · Open Source · Apache-2.0',
   title: 'KV cache, folded',
   subtitle:
     'A single function call reduces decoder-only LLM KV-cache memory — with explicit quality and compatibility trade-offs, inside Hugging Face.',
@@ -35,15 +34,15 @@ export const hero = {
     { text: 'from', tone: 'kw' },
     { text: ' kvfold ' },
     { text: 'import', tone: 'kw' },
-    { text: ' enable_compression\n' },
+    { text: ' Compression\n' },
     { text: '\n' },
-    { text: 'enable_compression(\n    model,\n    method=', tone: 'kw' },
+    { text: 'with', tone: 'kw' },
+    { text: ' Compression.enable(\n    model,\n    ' },
     { text: '"flash"', tone: 'str' },
     { text: ',\n    target_memory=', tone: 'kw' },
     { text: '0.25', tone: 'num' },
-    { text: ',\n', tone: 'kw' },
-    { text: ')\n' },
-    { text: 'model.generate(', tone: 'kw' },
+    { text: ',\n' },
+    { text: '):\n    model.generate(', tone: 'kw' },
     { text: '...', tone: 'str' },
     { text: ')', tone: 'kw' },
   ] as { text: string; tone?: 'kw' | 'str' | 'comment' | 'fn' | 'num' }[],
@@ -53,22 +52,22 @@ export const valueProps = [
   {
     title: 'One call. Every model.',
     description:
-      'A single function call wraps any Hugging Face causal LM. No model surgery, no rewriting forward passes.',
+      'Compression.enable wraps a Hugging Face causal LM through a model-scoped cache hook. No model surgery; leave the with block to restore it.',
   },
   {
     title: 'Built around the JoLT paper.',
     description:
-      'Faithful implementation of Krishnan & Schulz (2026) — partial Tucker decomposition with a JL-rotated low-bit residual.',
+      'Independent implementation of Krishnan & Schulz (2026): partial Tucker factors, an exactly invertible rotated residual and a per-layer rate-distortion allocator.',
   },
   {
     title: 'Deployment paths, clearly scoped.',
     description:
-      'vLLM export/import and optional Triton paths are exposed, with hardware verification still pending.',
+      'vLLM export/import and an optional Triton kernel are exposed; GPU and vLLM hardware runs are still pending.',
   },
   {
     title: 'Honest failure modes.',
     description:
-      'Cache, allocator, and adapter boundaries expose explicit contracts and failure context.',
+      'Published numbers include the cases where a plain quantiser wins. Old, wrong numbers are withdrawn, not hidden.',
   },
 ];
 
@@ -77,42 +76,42 @@ export const methods = [
     name: 'jolt',
     label: 'JoLT',
     description:
-      'Partial Tucker decomposition with a JL-rotated low-bit residual. Pin head and layer modes; truncate token and feature modes.',
-    ratio: '2–4×',
-    quality: 'high fidelity in tested regimes',
+      'Partial Tucker factors plus a rotated, quantised residual; ranks and bit widths chosen per layer under an exact byte budget.',
+    ratio: 'any ratio > 1',
+    quality: 'never worse than rotated quantisation at equal bytes',
   },
   {
     name: 'flash',
     label: 'Flash',
     description:
-      'The randomized-SVD fast variant. Context-aware q_cap. ~5–13× faster than JoLT at matched quality.',
-    ratio: '2–4×',
-    quality: 'matches JoLT',
+      'JoLT with a seeded randomised token-mode SVD, aimed at long contexts. Not yet benchmarked beyond 256 tokens.',
+    ratio: 'any ratio > 1',
+    quality: 'within 0.001 of JoLT on GPT-2',
     recommended: true,
   },
   {
     name: 'low',
     label: 'Low',
     description:
-      'Matrix-SVD baseline. Clean, predictable, sharp at low ranks — useful for ablations and tight budgets.',
-    ratio: '3–8×',
-    quality: 'tunable rank',
+      'Truncated-SVD baseline. Real KV caches are not low rank enough for it to compete; kept as a reference point.',
+    ratio: 'any ratio > 1',
+    quality: 'poor on real K/V',
   },
   {
     name: 'int4',
-    label: 'IntQuant',
+    label: 'Int2 / Int4 / Int8',
     description:
-      'Per-channel uniform int quantization. Tiny payloads, slightly higher error. Excellent floor for hybrid strategies.',
-    ratio: '5–8×',
-    quality: 'quantization-noise',
+      'Symmetric per-channel integer codes using all 2^b levels, with a clipping search at 2 and 4 bits. Fast and hard to beat at its own rate.',
+    ratio: '7.96× / 3.99× / 2.00×',
+    quality: 'fixed rate',
   },
   {
     name: 'fp8',
     label: 'Float8',
     description:
-      'IEEE-style E4M3 / E5M2. Drop-in dtype halving with proper NaN/Inf handling and per-tensor scales.',
+      'Scaled E4M3 / E5M2 stored as bit-cast bytes with per-channel scales. Not available on Apple MPS.',
     ratio: '2×',
-    quality: 'exact dtype',
+    quality: 'fixed rate',
   },
   {
     name: 'pass',
@@ -129,25 +128,25 @@ export const howSteps = [
     n: '01',
     title: 'Wrap the cache.',
     body:
-      'enable_compression installs a model-scoped cache hook. Attention forward passes write into compressed backing storage without model surgery.',
+      'Compression.enable installs a model-scoped cache hook. The cache keeps only compressed payloads; attention sees reconstructed tensors.',
   },
   {
     n: '02',
     title: 'Pick a strategy.',
     body:
-      'Choose JoLT, Flash, int4, fp8, or low-rank. Or plug your own compressor in — the interface is three methods.',
+      'Choose jolt, flash, int2/int4/int8, fp8 or low. Or add your own: subclass Compressor, name it, and it registers itself.',
   },
   {
     n: '03',
     title: 'Set a budget.',
     body:
-      'Pass a ratio (3.0) or a numeric memory target (0.25). A joint Lagrangian allocator bisects λ to hit the global byte budget across layers.',
+      'Pass a ratio (3.0) or a memory target (0.25). The allocator picks ranks and residual bits per layer, keys and values jointly, under an exact byte budget.',
   },
   {
     n: '04',
     title: 'Generate.',
     body:
-      'Reconstruction is a fused einsum on read. Stats are exposed via the handle. Disable at any time to restore baseline behaviour.',
+      'Read compression stats from the session. Leave the with block, or call disable(), to restore the model exactly.',
   },
 ];
 
@@ -159,61 +158,63 @@ export const memoryBenchmark = {
   title: 'Memory',
   method: 'JoLT · Flash · Low',
   rows: [
-    { name: 'Identity', achieved: '2.00×', size: '524 KB' },
-    { name: 'JoLT 3×', achieved: '3.96×', size: '258 KB' },
-    { name: 'Flash 3×', achieved: '3.96×', size: '258 KB' },
-    { name: 'Low-rank 4×', achieved: '7.75×', size: '132 KB' },
+    { name: 'Pass', achieved: '1.00×', size: '786 KB' },
+    { name: 'Int4', achieved: '3.99×', size: '197 KB' },
+    { name: 'JoLT 4×', achieved: '4.02×', size: '196 KB' },
+    { name: 'JoLT 8×', achieved: '8.08×', size: '97 KB' },
   ] satisfies MemoryRow[],
-  note: '1 MB synthetic K+V tensor, m=8, T=256, dh=64.',
+  note: 'GPT-2 small layer 0, K+V, 12 × 256 × 64, float16 (results/memory.json).',
 };
 
 export const speedBenchmark = {
   title: 'Speed',
   method: 'compress / decompress',
   rows: [
-    { name: 'JoLT', compress: '21.5 ms', decompress: '0.44 ms' },
-    { name: 'Flash', compress: '17.6 ms', decompress: '0.43 ms' },
-    { name: 'Low-rank', compress: '4.0 ms', decompress: '0.21 ms' },
+    { name: 'JoLT 4×', compress: '218.6 ms', decompress: '1.97 ms' },
+    { name: 'Flash 4×', compress: '182.1 ms', decompress: '2.09 ms' },
+    { name: 'Int4', compress: '17.5 ms', decompress: '1.21 ms' },
+    { name: 'Low 4×', compress: '7.0 ms', decompress: '0.38 ms' },
   ] satisfies SpeedRow[],
-  note: 'target_ratio = 3.0, single-thread CPU.',
+  note: 'GPT-2 layer 0, K+V, macOS Apple Silicon CPU, 6 threads, mean of 5 calls (results/speed.json).',
 };
 
 export const fidelityBenchmark = {
   title: 'Fidelity',
   method: 'K / V relative error',
   rows: [
-    { name: 'JoLT', kerr: '0.235', verr: '0.215', ratio: '3.81×' },
-    { name: 'Flash', kerr: '0.235', verr: '0.216', ratio: '3.81×' },
-    { name: 'Low-rank-64', kerr: '0.013', verr: '0.014', ratio: '3.76×' },
-    { name: 'Int4 per-ch.', kerr: '0.200', verr: '0.186', ratio: '7.94×' },
+    { name: 'JoLT L0', kerr: '0.058', verr: '0.236', ratio: '4.02×' },
+    { name: 'Int4 L0', kerr: '0.126', verr: '0.156', ratio: '3.99×' },
+    { name: 'JoLT L11', kerr: '0.153', verr: '0.140', ratio: '4.03×' },
+    { name: 'Int4 L11', kerr: '0.114', verr: '0.147', ratio: '3.99×' },
+    { name: 'Low L0', kerr: '0.455', verr: '0.627', ratio: '4.18×' },
   ] satisfies FidelityRow[],
-  note: 'm=8, T=256, dh=128, target_ratio = 2.0.',
+  note: 'GPT-2 layers 0 and 11 near 4× (results/reconstruction.json). On layer 11, int4 has the lower combined error (0.131 vs 0.147).',
 };
 
 export const benchmarkEvidence = {
   docsUrl: '?page=docs#benchmarks',
-  memoryCommand: 'python -m scripts.run_memory_benchmark --T 1024 --dh 128 --ratios 2 3 4 5 8',
-  speedCommand: 'python -m scripts.run_speed_benchmark --T 1024 --dh 128 --ratio 3',
-  fidelityCommand: 'python -m scripts.run_table2_reconstruction --T 1024 --ratio 2.0',
+  memoryCommand: 'kvfold benchmark --suite memory --kv tests/fixtures/kv/gpt2.safetensors --ratio 2 --ratio 4 --ratio 8',
+  speedCommand: 'kvfold benchmark --suite speed --kv tests/fixtures/kv/gpt2.safetensors --ratio 2 --ratio 4 --ratio 8',
+  fidelityCommand: 'kvfold benchmark --suite reconstruction --kv tests/fixtures/kv/gpt2.safetensors --ratio 2 --ratio 4 --ratio 8',
 } as const;
 
 export const integrations = [
   {
     name: 'Hugging Face',
     description:
-      'Transparent DynamicCache interception. Works with GPT-2, Llama, Mistral, Qwen, and any decoder-only causal LM that uses cache_implementation.',
+      'Model-scoped cache hook for decoder-only causal LMs that use DynamicCache. Integration-tested on GPT-2.',
     badge: 'validated CPU / MPS',
   },
   {
     name: 'vLLM',
     description:
-      'Shape A (export_kv / import_kv) for everywhere vLLM runs. Shape B (Offload subclass) for production GPU deployments.',
+      'VllmBridge exports and imports compressed caches (safetensors plus a versioned sidecar, written atomically). Offload targets vLLM 0.19.x offloading.',
     badge: 'API guarded · hardware pending',
   },
   {
     name: 'Triton',
     description:
-      'Optional fused Tucker reconstruction, JL projection, and INT8 quantize kernels. Falls back to PyTorch einsum on non-NVIDIA systems.',
+      'Optional fused Tucker reconstruction kernel. PyTorch einsum is the reference path everywhere else.',
     badge: 'CUDA pending',
   },
 ];
@@ -232,44 +233,41 @@ python -m pip install -e ".[triton]"   # CUDA/Triton path — pending hardware v
 python -m pip install -e ".[vllm]"     # vLLM API path — execution validation pending`,
   quickstart: `import torch
 from transformers import AutoModelForCausalLM, AutoTokenizer
-from kvfold import enable_compression
+from kvfold import Compression
 
-model = AutoModelForCausalLM.from_pretrained(
-    "TinyLlama/TinyLlama-1.1B-Chat-v1.0",
-    torch_dtype=torch.float16,
-    device_map="auto",
-)
-tok = AutoTokenizer.from_pretrained("TinyLlama/TinyLlama-1.1B-Chat-v1.0")
+tok = AutoTokenizer.from_pretrained("gpt2")
+model = AutoModelForCausalLM.from_pretrained("gpt2").eval()
+ids = tok("Hello, my name is", return_tensors="pt")
 
-# One call. The cache is compressed transparently during generate().
-handle = enable_compression(model, method="flash", target_memory=0.25)
+# The cache is compressed transparently during generate().
+with Compression.enable(model, "flash", target_memory=0.25) as session, torch.no_grad():
+    out = model.generate(**ids, max_new_tokens=32, do_sample=False,
+                         pad_token_id=tok.eos_token_id)
+    print(session.stats.snapshot()["ratio"])
 
-ids = tok("Hello, my name is", return_tensors="pt").input_ids.to(model.device)
-out = model.generate(ids, max_new_tokens=128, do_sample=False)
-print(tok.decode(out[0]))
+print(tok.decode(out[0]))   # leaving the block restored the model`,
+  methods: `from kvfold import Compressor
 
-print("compression ratio:", handle.stats.compression_ratio)
-handle.disable()   # restore baseline behaviour`,
-  methods: `enable_compression(model, method="jolt",  ratio=3.0)
-enable_compression(model, method="flash", ratio=2.5)
-enable_compression(model, method="low",   rank=128)
-enable_compression(model, method="int4",  per_channel=True)
-enable_compression(model, method="fp8")
-enable_compression(model, method="pass")`,
+Compressor.create("jolt", ratio=3.0)
+Compressor.create("flash", ratio=2.5)
+Compressor.create("low", ratio=4.0)        # or rank=16
+Compressor.create("int4", per_channel=True)
+Compressor.create("fp8", variant="e5m2")
+Compressor.create("pass")`,
 } as const;
 
 export const faqs = [
   {
     q: 'Does it change the model?',
-    a: 'No weights are modified. kvfold swaps the cache implementation under the hood via Hugging Face’s cache_implementation mechanism.',
+    a: 'No weights are modified. kvfold wraps the model’s cache-preparation hook so only that model’s generation cache stores compressed payloads; disabling restores it exactly.',
   },
   {
     q: 'Will my generation quality drop?',
-    a: 'Quality depends on method, ratio, model, sequence length, and workload. The repository’s synthetic CPU benchmarks show the trade-offs; validate on your own model before rollout.',
+    a: 'It depends on method, ratio, model and workload. On captured GPT-2 K/V, JoLT near 4× has relative errors of about 0.05 to 0.26 per tensor, and at 2× int8 beats it. Perplexity has not been measured; validate on your own model before rollout.',
   },
   {
     q: 'Does it work with vLLM?',
-    a: 'The adapter exposes Shape A (export_kv / import_kv) and Shape B (KVCacheOffloadWorker). API validation is covered; real vLLM/CUDA execution remains pending.',
+    a: 'VllmBridge.export_kv / import_kv save and restore compressed caches without needing vLLM installed; the Offload handler targets vLLM 0.19.x. Real vLLM/CUDA execution has not been verified.',
   },
   {
     q: 'What models are supported?',

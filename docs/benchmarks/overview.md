@@ -1,88 +1,59 @@
 # Benchmarks
 
-This section covers running `kvfold`'s benchmarks and interpreting the
-output.
+`kvfold.bench` measures compressors on K/V tensors; `kvfold.paper` measures
+perplexity with a full model.
 
-## Overview
+| Benchmark | Class | Measures | Default sample |
+|---|---|---|---|
+| memory | `MemoryBenchmark` | payload and resident bytes, achieved ratio (always includes `pass`) | Gaussian |
+| speed | `SpeedBenchmark` | compress and restore wall time: mean, std, 95% CI, min, max | Gaussian |
+| reconstruction | `ReconstructionBenchmark` | relative Frobenius error of K and V | `KvSample.spectral` |
+| perplexity | `kvfold.paper.PerplexityBenchmark` | WikiText-2 perplexity per ratio | a Hugging Face model |
 
-The benchmarks fall into four groups:
+Every benchmark records a `Provenance` (seed, torch and Python versions,
+platform, device, thread count, git commit, timestamp) in its JSON artefact.
 
-- **Memory** (`kvfold/bench/memory.py`) — bytes occupied by the compressed
-  cache at different ratios.
-- **Throughput** (`kvfold/bench/speed.py`) — compress / decompress
-  wall-time per call.
-- **Reconstruction** (`kvfold/bench/table2.py`) — relative Frobenius
-  error vs ratio, mirroring paper Table 2.
-- **Long-context** (`scripts/run_needle_haystack.py`) — needle retrieval
-  with compression enabled.
+## Samples
 
-## Running
+`KvSample` is a named `(key, value)` pair of shape `(m, T, dh)`:
 
-```bash
-# Everything at once.
-kvfold benchmark --suite all --output-dir benchmarks/output/
+- `KvSample.gaussian(heads, length, head_dim, seed)`: i.i.d. normal data.
+  It has a flat spectrum, which is the worst case for low-rank methods.
+- `KvSample.spectral(...)`: synthetic K/V with prescribed token and feature
+  ranks.
+- `KvSample.load(path)`: tensors captured from a real model by
+  `kvfold capture` / `KvCapture` (one `layer.{i}.key` / `layer.{i}.value`
+  per layer, plus a JSON provenance sidecar).
 
-# Just memory.
-kvfold benchmark --suite memory --output-dir benchmarks/output/
+Prefer captured K/V: synthetic spectra flatter or sharper than real caches
+make low-rank methods look worse or better than they are.
 
-# Standalone scripts.
-python -m scripts.run_table2_reconstruction --T 1024 --ratio 2.0 \
-    --output benchmarks/output/table2.json
+## Using the classes
 
-python -m scripts.run_memory_benchmark --T 1024 --dh 128 \
-    --ratios 2 3 4 5 8 --methods jolt flash low \
-    --output benchmarks/output/memory.json
+```python
+from kvfold.bench import KvSample, ReconstructionBenchmark, Reporter
 
-python -m scripts.run_speed_benchmark --T 1024 --dh 128 --ratio 3 \
-    --output benchmarks/output/speed.json
+samples = KvSample.load("tests/fixtures/kv/gpt2.safetensors")[:1]
+bench = ReconstructionBenchmark.standard(samples, methods=["jolt", "int4"], ratios=[4.0])
+bench.run()
+bench.report(Reporter())
+artefact = bench.to_dict()          # provenance, parameters, results
+print(artefact["provenance"]["platform"])
 ```
 
-Outputs are JSON files. Plots (PNG) are generated when matplotlib is
-installed (`pip install "kvfold[bench]"`).
+Fixed-rate methods (casts, quantisers) ignore the ratio and appear once;
+methods with a `ratio` option get it; `low` gets it as a ratio too.
 
 ## Interpreting results
 
-### Memory
+- **Memory**: `bytes_compressed` is the sum of every tensor in the two
+  payloads, `bytes_resident` the allocator-visible storage. They agree for all
+  built-in methods on CPU.
+- **Speed**: wall time on the machine that ran it, including JoLT's
+  calibration. Compare within one JSON file only.
+- **Reconstruction**: relative Frobenius error per tensor. To compare methods
+  with one number, weight K and V by their energy (see
+  [Measured results](../research/results.md#combined-error)).
 
-| Column | Meaning |
-|---|---|
-| `target` | The compression ratio you asked for. |
-| `orig(B)` | Bytes of the uncompressed K/V cache. |
-| `compressed(B)` | Bytes occupied by the compressed payload. |
-| `actual` | Achieved ratio (orig / compressed). |
-
-For `flash` at 3× you should see ~3× actual. For low-rank, the
-actual depends on the rank you chose — the script uses
-`rank = max(1, int(min(m·T, dh) / target))` which is approximate.
-
-### Speed
-
-| Column | Meaning |
-|---|---|
-| `compress_ms` | Wall time for one `comp.compress(K, V)` call. |
-| `decompress_ms` | Wall time for one `comp.decompress(kp, vp)` call. |
-
-On CPU, JoLT and Flash are roughly comparable at small `T` (≤ 256);
-Flash pulls ahead at `T ≥ 1024`. On GPU, Flash is 5-13× faster
-than exact JoLT at matched quality (paper Section 5).
-
-### Reconstruction
-
-| Column | Meaning |
-|---|---|
-| `K error` / `V error` | Relative Frobenius error of the reconstructed tensor. |
-| `ratio` | Achieved compression ratio. |
-
-JoLT should have an order-of-magnitude lower error than int4 at the
-same nominal ratio. The synthetic KV generator mimics Mistral-7B's
-spectra, so the numbers are qualitatively comparable to the paper's
-Table 2.
-
-## Adding a new benchmark
-
-1. Add a module under `kvfold/bench/` that runs the benchmark and emits a
-   list of dicts.
-2. Add a `main()` function with `argparse` for CLI invocation.
-3. Wire it into `cli.py`'s `benchmark` command.
-4. Optionally add a plotter in `kvfold/bench/plot.py`.
-5. Document it here.
+See [Running](running.md) for the commands and
+[Measured results](../research/results.md) for the committed numbers.

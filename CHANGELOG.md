@@ -1,16 +1,117 @@
 # Changelog
 
-All notable changes to **kvfold** are documented here. The format is
-based on [Keep a Changelog](https://keepachangelog.com/) and the project
-adheres to [Semantic Versioning](https://semver.org/).
+All notable changes to **kvfold** are documented here. The format is based on
+[Keep a Changelog](https://keepachangelog.com/) and the project adheres to
+[Semantic Versioning](https://semver.org/).
 
-> **Authorship.** sachin is the implementer of this library. The JoLT
-> algorithm is described in
-> *Krishnan & Schulz, "A JoLT for the KV Cache: Near-Lossless KV Cache
-> Compression via Joint Tucker and JL-Residual Allocation for LLMs",
-> arXiv:2607.12550, 2026*. This implementation is a third-party
-> re-implementation by sachin; sachin is not affiliated with the paper's
-> authors and makes no claim to the underlying theoretical results.
+> **Authorship.** kvfold is an independent re-implementation of the JoLT
+> algorithm described in *Krishnan & Schulz, "A JoLT for the KV Cache:
+> Near-Lossless KV Cache Compression via Joint Tucker and JL-Residual
+> Allocation for LLMs", arXiv:2607.12550, 2026*. The maintainer is not
+> affiliated with the paper's authors and makes no claim to its theoretical
+> results.
+
+## [0.3.0] - 2026-12-26
+
+0.3 is a rewrite of the public API and a correctness release for the
+algorithm. Results produced by JoLT or Flash with 0.2 are not meaningful (see
+*Fixed*). Upgrade notes: [docs/user/migration.md](docs/user/migration.md).
+
+### Breaking
+
+- `enable_compression(...)` / `CompressionHandle` / `disable_compression` are
+  replaced by `Compression.enable(model, method="flash", *, target_memory=None,
+  ratio=None, cache_implementation="dynamic", device=None, **options)`, which
+  returns a `Compression` session (`.disable()`, `.active`, `.stats`, context
+  manager).
+- `parse_target_memory` is replaced by `TargetMemory(fraction).ratio`.
+- `build_compressor`, `supported_methods`, `method_descriptors` and the
+  `kvfold.config` / `kvfold.core.dispatch` / `kvfold.core.builtins` registry
+  are replaced by `Compressor.create`, `Compressor.available`,
+  `Compressor.options` and `Compressor.decode`. Every compressor is a
+  keyword-only dataclass that registers itself through a `method` class
+  variable.
+- `IntQuant(bits=...)` is split into `Int2`, `Int4`, `Int8`; casts are `Fp16`
+  and `Bf16`. `Pass` takes no options; `Low` derives its rank from `ratio`
+  unless `rank` is given.
+- The `layer_groups` option is removed; allocation is per layer (K and V
+  jointly). JoLT's `distribution="sparse"` and Flash's `cap_policy` are
+  removed.
+- Payloads carry `metadata["format_version"] == 2` and `Compressor.decode`
+  rejects every other version. Cache metadata is at `schema_version` 2.
+- vLLM: the module functions `export_kv` / `import_kv` / `is_vllm_available`
+  are now `VllmBridge.export_kv` / `VllmBridge.import_kv` /
+  `VllmBridge.available`; offload probes are `OffloadSupport` class methods.
+  `import_kv` reads the method from the sidecar instead of taking rate
+  arguments.
+- Benchmark entry points are classes (`MemoryBenchmark`, `SpeedBenchmark`,
+  `ReconstructionBenchmark`, `kvfold.paper.PerplexityBenchmark`) built on a
+  `Benchmark` base; the CLI is a `Cli` class with new options (see *Added*).
+- `CompressionStats` now lives in `kvfold.adapter.base` (still exported as
+  `kvfold.CompressionStats`).
+
+### Fixed
+
+- **Residual codec.** The JL rotation was a non-orthogonal Gaussian matrix
+  inverted by its transpose, which left a relative round-trip error near 1.0
+  at every bit width. Projections are now QR-orthonormalised with a
+  deterministic sign convention, so decoding is the exact transpose
+  (`5964ba0`).
+- **Allocator byte model.** It charged `(bits // 8) · m · T · dh` bytes for a
+  residual (zero for 2- and 4-bit) and ignored scales. `CostModel` now equals
+  `Payload.bytes_compressed` exactly, including packed codes, scales and the
+  float32 core scale.
+- **Quantiser.** Symmetric quantisation is mid-rise and uses all `2^b` levels
+  (2-bit had three); `b <= 4` searches clipping ratios per scale group.
+- **FP8** stores real bit-cast `uint8` codes; `Pass` is a true identity.
+- **Randomised SVD** re-orthonormalises after every power step, so float32
+  no longer loses the weaker directions.
+- **Rotation seeds** are SplitMix64-mixed, so a rotation no longer comes from
+  the same stream a user seeds their data with.
+- **Projection cache** is a bounded LRU keyed on the projector class, with
+  hit/miss and byte statistics (`f3d3eb5`).
+- **Half-precision overflow**: the Tucker core is stored divided by a float32
+  scale; the residual is coded against the stored (cast) factors.
+- Consistent `CacheMissingLayerError` for missing layers; versioned metadata;
+  vLLM exports are written atomically and validated before the model's cache
+  is touched.
+
+### Added
+
+- Rate-distortion allocator: measured mode spectra, per-cell quantisation
+  noise calibrated with the real codec (raw and pilot-residual,
+  log-interpolated), energy-weighted distortion, rank `(0, 0)`
+  (residual-only) candidates, ranks capped at what `PartialTucker` stores,
+  and a closed-loop check that keeps the better of the factored plan and the
+  exactly measured best residual-only plan. JoLT is therefore never worse
+  than rotated quantisation at equal bytes.
+- `Bisect` (Lagrangian bisection plus marginal-gain fill) and `Greedy`
+  allocators on a shared `Allocator` base; `RankGrid` candidate grid.
+- `KvSample`, `KvCapture` and a captured GPT-2 K/V fixture
+  (`tests/fixtures/kv/gpt2.safetensors`, with provenance), `Provenance`,
+  `Reporter`, `Plotter`.
+- CLI: `kvfold capture`, `kvfold perplexity`, `benchmark --kv/--method/--ratio`,
+  global `--log-level`. The library attaches only a `logging.NullHandler`.
+- MkDocs site with an API reference generated by mkdocstrings, published
+  under `/docs/` by the Pages workflow; a test that executes every Python
+  block in the README and docs.
+- Regenerated `results/*.json` on the GPT-2 fixture with provenance.
+
+### Removed
+
+- `kvfold.config`, `kvfold.method`, `kvfold.core.dispatch`,
+  `kvfold.core.builtins`, `kvfold.core.rank`, `kvfold.runtime.pool`,
+  `kvfold.bench.table2`, `kvfold.paper.table2`, the `Sparse` projector,
+  `AllocatorRegistry` and the Tucker backend registry.
+- Scripts superseded by the CLI: `run_table2_reconstruction.py`,
+  `run_memory_benchmark.py`, `run_speed_benchmark.py`,
+  `run_table1_perplexity.py`, `validate_install.py`, `profile_model.py`,
+  `run_needle_haystack.py`, `sweep_compression_ratio.py`; `configs/`.
+- Documentation pages merged into the algorithm walkthrough and results
+  pages (math, spectral motivation, paper notes, free zone, baselines,
+  ablations, reproduction notes, long context).
+- The withdrawn synthetic reconstruction number (0.235 key error at a
+  reported 3.81x), which was measured with the broken codec.
 
 ## [0.2.0] - Rebrand + Architectural Refactor - 2026-09-04
 
@@ -208,7 +309,7 @@ five stable public names survive:
 `disable_compression`, `CompressionHandle`, `build_compressor`,
 `supported_methods`, and `parse_target_memory` keep their names.
 
-### Unreleased
+### Earlier unreleased notes (kept for history)
 
 ### Changed
 - **Flat layout:** `src/kvfold/` moved to a top-level `kvfold/`
@@ -223,7 +324,7 @@ five stable public names survive:
   `_KERNEL`, `_CallRecord`, `_LAZY_EXPORTS`, etc.). One helper had to be
   renamed to break a `cells = cells()` shadowing in
   `tests/unit/allocator_test.py`; the helper is now `make_cells`.
-- **Author:** all commits rewritten so the author is `sachin <sachncs@gmail.com>`.
+- **Author:** all commits rewritten to a single author identity.
 - **AGENTS.md removed:** the file was deleting-orphan noise; the actual
   project conventions are documented in this changelog's Repository
   Conventions section and in `CONTRIBUTING.md`.
@@ -267,7 +368,7 @@ five stable public names survive:
 ### Fixed
 - **Repo hygiene:** `scripts/cleanup.sh` typo `kvpress` → `kvfold`.
 
-## Unreleased
+## Post-0.2 hardening (released as part of 0.3.0)
 
 ### Changed
 
@@ -283,7 +384,7 @@ five stable public names survive:
   `_KERNEL`, `_CallRecord`, `_LAZY_EXPORTS`, etc.). One helper had to be
   renamed to break a `cells = cells()` shadowing in
   `tests/unit/allocator_test.py`; the helper is now `make_cells`.
-- **Author:** all commits rewritten so the author is `sachin <sachncs@gmail.com>`.
+- **Author:** all commits rewritten to a single author identity.
 - **AGENTS.md removed:** the file was deleting-orphan noise; the actual
   project conventions are documented in this changelog's Repository
   Conventions section and in `CONTRIBUTING.md`.
@@ -362,14 +463,14 @@ the JoLT algorithm.
 | `5a1f8c8` | 2026-07-16T01:55:41 | **feat(vllm Shape A): export_kv / import_kv helpers.** Replaced the vLLM adapter skeleton with two real, useful functions that work on any HF or vLLM-style model with a `DynamicCache`. `export_kv` walks the model's cache, compresses each layer, writes a single safetensors file plus a `.meta.json` sidecar. `import_kv` does the reverse. Why: gives users a working vLLM integration today without waiting for the deeper `kv_offload` integration. |
 | `2cb17b9` | 2026-07-16T01:57:26 | **feat(vllm Shape B): JoLTOffloadWorker subclass for vllm.v1.kv_offload.** Subclasses `vllm.v1.kv_offload.base.KVCacheOffloadWorker`. Overrides `evict` to compress before storing, `restore` to decompress on the way back. Requires real vLLM + CUDA; structurally validated, integration-tested on a GPU box. Why: the proper integration path for vLLM deployments. |
 | `96ab99d` | 2026-07-16T02:00:32 | **feat: expose baseline compressors + document vLLM integration shapes.** Exposed `IdentityCompressor`, `LowRankCompressor`, `IntQuantOnlyCompressor` at the top-level. Documented the three vLLM integration shapes (A: export/import, B: KVCacheOffloadWorker subclass, C: custom attention backend — future). |
-| `3ede391` | 2026-07-16T02:18:39 | **chore(tooling): black, ruff, mypy, vulture clean; remove semi-private `_`.** Tooling gate now green across 75 files. Renamed every `_`-prefixed public API (functions, classes, instance attributes). Set `git config user.name "sachin"` / `user.email "sachncs@gmail.com"` so all subsequent commits carry this author. Why: clean tooling + consistent public surface are production-readiness prerequisites. |
+| `3ede391` | 2026-07-16T02:18:39 | **chore(tooling): black, ruff, mypy, vulture clean; remove semi-private `_`.** Tooling gate now green across 75 files. Renamed every `_`-prefixed public API (functions, classes, instance attributes). Configured a single git author identity for subsequent commits. Why: clean tooling + consistent public surface are production-readiness prerequisites. |
 | `198890e` | 2026-07-16T02:40:36 | **test: add algorithmic tests for Tucker, allocator, JL, quant, JoLT, residual.** Tests now actually verify the algorithm against a known spectrum, norm preservation, error bounds, etc. 237 tests pass (up from 155). Caught one real bug: SVD's CPU path doesn't support `Half` / `BFloat16`, fixed by upcasting internally. |
 
 ## Notes
 
 ### Repository conventions
 
-- **Author:** sachin <sachncs@gmail.com>
+- **Author:** sachin
 - **License:** Apache-2.0
 - **Python:** 3.11+
 - **Branch:** `master`
@@ -413,8 +514,8 @@ makes no claim to the underlying theoretical results.
 
 ### Where to start
 
-- `docs/quickstart.md` — first-time user
-- `docs/user/api.md` — public API reference
-- `docs/research/math.md` — Eqs. 1-4 restated
-- `docs/dev/architecture.md` — module map
-- `docs/research/reproduction_notes.md` — what we did and didn't reproduce
+- `docs/quickstart.md`: first-time user
+- `docs/user/api.md`: guided tour of the public API
+- `docs/research/algorithm.md`: the algorithm against the code
+- `docs/dev/architecture.md`: package layering
+- `docs/research/results.md`: what was measured

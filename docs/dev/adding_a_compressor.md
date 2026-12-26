@@ -1,137 +1,110 @@
 # Adding a compressor
 
-This walkthrough adds a new compressor to `kvfold`. The pattern is
-the same whether you're adding a research variant of JoLT, a baseline
-quantizer, or a hybrid method.
+A compressor is a keyword-only dataclass that subclasses `Compressor`.
+Declaring a `method` class variable registers it under that name the moment
+the class is defined (`Compressor.__init_subclass__`); from then on
+`Compressor.create`, `Compressor.options`, `Compressor.decode`,
+`Compression.enable`, the benchmarks and the CLI all accept it.
 
-## 1. Subclass `Compressor`
+## 1. Write the class
+
+Implement two methods:
+
+- `encode(self, x, kind) -> Payload`: compress one `(m, T, dh)` tensor;
+  `kind` is `"key"` or `"value"` (use it to derive independent seeds). Wrap
+  the result with `self.package(x, metadata, data)`, which stamps
+  `format_version` and the byte counts.
+- `reconstruct(cls, payload) -> torch.Tensor` (a `classmethod`): rebuild the
+  tensor from the payload alone, in the original shape and dtype.
+
+Every tensor needed to decode goes in `data` (it is counted by
+`Payload.bytes_compressed`); every scalar goes in `metadata`.
 
 ```python
-# kvfold/core/my_method.py
-from __future__ import annotations
-
 from dataclasses import dataclass
-from typing import Any
+from typing import ClassVar
 
 import torch
 
-from kvfold.core.base import Compressor, Payload, Stats
+from kvfold import Compressor, Family, Payload
 
 
-@dataclass
-class MyMethodCompressor(Compressor):
-    """One-line description of the method.
+@dataclass(kw_only=True)
+class TokenStride(Compressor):
+    """Keep every ``stride``-th token and repeat it on restore (a toy).
 
-    Optional knobs:
-        arg_a: int — what it does.
-        arg_b: bool — what it does.
+    Attributes:
+        stride: keep one token in this many.
     """
 
-    method = "my-method"
-    arg_a: int = 16
-    arg_b: bool = True
+    method: ClassVar[str] = "token-stride"
+    family: ClassVar[Family] = Family.LOW_RANK
+
+    stride: int = 2
 
     def __post_init__(self) -> None:
-        # Validate args and initialise any sub-components.
-        if self.arg_a <= 0:
-            raise ValueError(f"arg_a must be > 0, got {self.arg_a}")
+        """Validate the stride."""
+        if self.stride < 1:
+            raise ValueError(f"stride must be >= 1; got {self.stride}")
 
-    def compress(
-        self,
-        key: torch.Tensor,
-        value: torch.Tensor,
-    ) -> tuple[Payload, Payload]:
-        """Compress a (key, value) pair into two payloads."""
-        from kvfold.core.base import Compressor
+    def encode(self, x: torch.Tensor, kind: str) -> Payload:
+        """Store the kept tokens."""
+        kept = x[:, :: self.stride].contiguous()
+        return self.package(x, {"stride": self.stride}, {"kept": kept})
 
-        Compressor.validate(key, value)
+    @classmethod
+    def reconstruct(cls, payload: Payload) -> torch.Tensor:
+        """Repeat each kept token ``stride`` times and trim to length."""
+        stride = int(payload.metadata["stride"])
+        tokens = int(payload.shape[1])
+        restored = payload.data["kept"].repeat_interleave(stride, dim=1)[:, :tokens]
+        return restored.to(payload.dtype)
 
-        k_payload = self._compress_one(key)
-        v_payload = self._compress_one(value)
-        return k_payload, v_payload
 
-    def restore(
-        self,
-        key_payload: Payload,
-        value_payload: Payload,
-    ) -> tuple[torch.Tensor, torch.Tensor]:
-        return self._decompress_one(key_payload), self._decompress_one(value_payload)
-
-    def _compress_one(self, x: torch.Tensor) -> Payload:
-        # ... your algorithm here ...
-        factors = some_low_rank_approximation(x, rank=self.arg_a)
-        return Payload(
-            method=self.method,
-            shape=tuple(x.shape),
-            dtype=x.dtype,
-            metadata={"r": self.arg_a},
-            data={"factors": factors},
-            stats=Stats(
-                bytes_original=x.numel() * x.element_size(),
-                bytes_compressed=factors.numel() * factors.element_size(),
-            ),
-        )
-
-    def _decompress_one(self, payload: Payload) -> torch.Tensor:
-        factors = payload.data["factors"]
-        # ... inverse of your algorithm ...
-        return reconstruction.to(payload.dtype)
+assert "token-stride" in Compressor.available()
+compressor = Compressor.create("token-stride", stride=4)
+x = torch.randn(2, 16, 8)
+key_payload, value_payload = compressor.compress(x, x)
+assert Compressor.decode(key_payload).shape == x.shape
+assert key_payload.bytes_original == 4 * key_payload.bytes_compressed
 ```
 
-## 2. Wire into the dispatch
+Rules the base class and tests rely on:
 
-```python
-# kvfold/core/builtins.py
-from kvfold.core.dispatch import REGISTRY
-from kvfold.core.my_method import MyMethodCompressor
+- **Fields are options.** Validate them in `__post_init__` and raise
+  `ValueError`/`TypeError`; `Compressor.create` turns those into
+  `MethodConfigError`. Use `ClassVar` for anything that is not an option.
+- **`method` must be unique.** Registering a different class under an
+  existing name raises `TypeError`.
+- **No per-call state** except the `stats_history` the base class keeps, so
+  one instance can be shared across threads.
+- **Seeds, not global RNG.** Use a private `torch.Generator` seeded from an
+  option (see `Jolt.cell_seed`).
+- **Joint K/V allocation** is done by overriding `compress(key, value)`, as
+  `Jolt` does; call `self.validate(key, value)` first and `self.record(...)`
+  after.
+- **Changing an existing payload layout** means bumping
+  `kvfold.core.base.FORMAT_VERSION`, so old payloads fail loudly.
 
-REGISTRY.register("my-method", MyMethodCompressor)
-```
+## 2. Put it in the package
 
-## 3. Export from the package
+Add the module under `kvfold/core/` and import the class in
+`kvfold/core/__init__.py` (and `kvfold/__init__.py` if it should be a
+top-level name). Importing `kvfold.core` must define the class, otherwise it
+is not registered.
 
-```python
-# kvfold/__init__.py
-LAZY_EXPORTS = {
-    ...
-    "MyMethodCompressor": ("kvfold.core.my_method", "MyMethodCompressor"),
-}
-```
+## 3. Tests
 
-## 4. Tests
+The property tests in `tests/unit/core/property_test.py` iterate over
+`Compressor.available()`, so the new method is checked for shape and dtype
+preservation, exact byte accounting, determinism and serialisation round
+trips without extra code. Add unit tests for its own error behaviour and,
+if it has a rate knob, a contract test against the baselines on the GPT-2
+fixture.
 
-```python
-# tests/unit/my_method_test.py
-def test_roundtrip():
-    K = torch.randn(4, 16, 8)
-    V = torch.randn(4, 16, 8)
-    comp = MyMethodCompressor()
-    kp, vp = comp.compress(K, V)
-    k_hat, v_hat = comp.restore(kp, vp)
-    assert k_hat.shape == K.shape
+## 4. Documentation
 
-
-def test_bytes_reduced():
-    K = torch.randn(4, 16, 8)
-    V = torch.randn(4, 16, 8)
-    comp = MyMethodCompressor(arg_a=2)
-    kp, vp = comp.compress(K, V)
-    original = K.numel() * K.element_size() * 2
-    assert kp.bytes_compressed + vp.bytes_compressed < original
-
-
-def test_in_registry():
-    from kvfold import build_compressor
-
-    c = build_compressor("my-method")
-    assert isinstance(c, MyMethodCompressor)
-```
-
-## 5. Document
-
-Add a row to the table in `docs/user/compression_methods.md` and write
-a section in `docs/research/math.md` if the method has novel theory.
-
-That's it. The HF adapter picks up your method automatically because it
-goes through the `Compressor` ABC; you don't need to touch the cache
-or the adapter code.
+Add a row to [Compression methods](../user/compression_methods.md) and, if it
+changes the public surface, to the changelog. The API reference picks up the
+docstrings automatically once the module is listed in
+`docs/reference/core.md`.

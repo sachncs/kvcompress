@@ -126,8 +126,8 @@ export function Hero() {
             />
             <dl className="relative grid grid-cols-2 divide-x divide-white/[0.06] light:divide-ink-900/[0.06] sm:grid-cols-4">
               {[
-                { k: '4×', v: 'max compression' },
-                { k: '400+', v: 'tests in repo' },
+                { k: 'any', v: 'target ratio > 1' },
+                { k: '700+', v: 'core unit tests' },
                 { k: 'CPU', v: 'reference benchmarks' },
                 { k: '0', v: 'model surgery' },
               ].map((m) => (
@@ -156,7 +156,7 @@ export function Hero() {
             transition={{ delay: 1.2, duration: 0.8 }}
           >
             <span className="inline-block h-1.5 w-1.5 animate-pulse rounded-full bg-emerald-400" />
-            v0.2.0 just shipped · rebrand + architectural refactor
+            v0.3.0 · new API, exact residual codec, measured results
           </motion.div>
         )}
       </div>

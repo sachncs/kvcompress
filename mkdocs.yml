@@ -1,0 +1,108 @@
+site_name: kvfold
+site_description: KV-cache compression for decoder-only LLMs (JoLT, Flash and baselines)
+site_url: https://sachncs.github.io/kvcompress/docs/
+repo_url: https://github.com/sachncs/kvcompress
+repo_name: sachncs/kvcompress
+edit_uri: edit/master/docs/
+docs_dir: docs
+site_dir: build/docs
+strict: true
+
+theme:
+  name: material
+  features:
+    - navigation.sections
+    - navigation.top
+    - content.code.copy
+    - search.highlight
+  palette:
+    - scheme: default
+      toggle:
+        icon: material/brightness-7
+        name: Switch to dark mode
+    - scheme: slate
+      toggle:
+        icon: material/brightness-4
+        name: Switch to light mode
+
+markdown_extensions:
+  - admonition
+  - attr_list
+  - tables
+  - toc:
+      permalink: true
+  - pymdownx.highlight
+  - pymdownx.superfences
+
+plugins:
+  - search
+  - mkdocstrings:
+      default_handler: python
+      handlers:
+        python:
+          paths: [.]
+          options:
+            docstring_style: google
+            show_source: false
+            show_root_heading: true
+            show_root_full_path: true
+            members_order: source
+            filters: ["!^_"]
+            merge_init_into_class: true
+            show_signature_annotations: true
+            separate_signature: true
+
+validation:
+  nav:
+    omitted_files: warn
+    not_found: warn
+  links:
+    not_found: warn
+    anchors: warn
+    absolute_links: warn
+    unrecognized_links: warn
+
+nav:
+  - Home: index.md
+  - Quickstart: quickstart.md
+  - User guide:
+      - user/index.md
+      - Installation: user/installation.md
+      - Concepts: user/concepts.md
+      - Compression methods: user/compression_methods.md
+      - Using the API: user/api.md
+      - Choosing a ratio: user/performance_guide.md
+      - vLLM: user/vllm.md
+      - Troubleshooting: user/troubleshooting.md
+      - FAQ: user/faq.md
+      - Migrating 0.2 to 0.3: user/migration.md
+  - Research:
+      - research/index.md
+      - Algorithm walkthrough: research/algorithm.md
+      - Measured results: research/results.md
+      - Extending JoLT: research/extending.md
+  - Benchmarks:
+      - benchmarks/overview.md
+      - Running: benchmarks/running.md
+  - Developer guide:
+      - dev/index.md
+      - Setup: dev/setup.md
+      - Architecture: dev/architecture.md
+      - Style: dev/style.md
+      - Testing: dev/testing.md
+      - Adding a compressor: dev/adding_a_compressor.md
+      - Errors: dev/errors.md
+      - Compatibility: dev/compatibility.md
+      - Reproducibility: dev/reproducibility.md
+      - Debugging: dev/debugging.md
+      - GPU verification: dev/gpu.md
+      - Release: dev/release.md
+  - API reference:
+      - reference/index.md
+      - kvfold.core: reference/core.md
+      - kvfold.store: reference/store.md
+      - kvfold.api: reference/api.md
+      - kvfold.adapter: reference/adapter.md
+      - kvfold.bench: reference/bench.md
+  - Reviews:
+      - Production-readiness audit: review/production-readiness-audit.md

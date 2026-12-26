@@ -4,19 +4,16 @@ const examples = [
     title: 'Hugging Face quickstart',
     body: 'Wrap a causal LM and generate normally. The cache adapter is model-scoped and reversible.',
     code: `from transformers import GPT2LMHeadModel, GPT2Tokenizer
-from kvfold import enable_compression
+from kvfold import Compression
 
 tok = GPT2Tokenizer.from_pretrained("gpt2")
 model = GPT2LMHeadModel.from_pretrained("gpt2")
-handle = enable_compression(model, method="flash", ratio=3.0)
 
-try:
+with Compression.enable(model, "flash", ratio=3.0) as session:
     ids = tok.encode("The capital of France is", return_tensors="pt")
     out = model.generate(ids, max_new_tokens=15)
     print(tok.decode(out[0]))
-    print(handle.stats_dict())
-finally:
-    handle.disable()`,
+    print(session.stats.snapshot())`,
   },
   {
     number: '02',
@@ -37,28 +34,24 @@ print(cache.compression_ratio())`,
   {
     number: '03',
     title: 'Compare methods',
-    body: 'Run the same synthetic K/V tensors through JoLT, Flash, Low, and IntQuant to compare error and bytes.',
-    code: `from kvfold import Flash, IntQuant, Jolt, Low
+    body: 'Run captured GPT-2 K/V through JoLT, Flash, Low and Int4 to compare error and bytes.',
+    code: `from kvfold import Flash, Int4, Jolt, Low
+from kvfold.bench import KvSample, ReconstructionBenchmark
 
-methods = [
-    ("jolt @ 3x", Jolt(ratio=3.0, bits=(0, 4, 8))),
-    ("flash @ 3x", Flash(ratio=3.0, bits=(0, 4, 8))),
-    ("low @ rank=32", Low(rank=32)),
-    ("int4 per-channel", IntQuant(bits=4, per_channel=True)),
-]`,
+sample = KvSample.load("tests/fixtures/kv/gpt2.safetensors")[0]
+for compressor in (Jolt(ratio=4.0), Flash(ratio=4.0), Low(ratio=4.0), Int4()):
+    key_payload, value_payload = compressor.compress(sample.key, sample.value)
+    key_hat, _ = compressor.restore(key_payload, value_payload)
+    error = ReconstructionBenchmark.relative_error(sample.key, key_hat)
+    print(compressor.method, key_payload.bytes_compressed, round(error, 3))`,
   },
   {
     number: '04',
     title: 'Long-context smoke test',
     body: 'Exercise generation with a buried needle. Treat this as a smoke test, not a quality guarantee.',
     code: `for method in ("pass", "flash"):
-    handle = enable_compression(
-        model, method=method, target_memory=0.33
-    )
-    try:
-        output = model.generate(ids, max_new_tokens=20)
-    finally:
-        handle.disable()`,
+    with Compression.enable(model, method, target_memory=0.33):
+        output = model.generate(ids, max_new_tokens=20)`,
   },
 ];
 

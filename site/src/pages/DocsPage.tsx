@@ -1,25 +1,20 @@
 import { LinkCard } from './LinkCard';
 
 const code = `from transformers import AutoModelForCausalLM
-from kvfold import enable_compression
+from kvfold import Compression
 
 model = AutoModelForCausalLM.from_pretrained("gpt2")
-handle = enable_compression(
-    model,
-    method="flash",
-    target_memory=0.25,
-)
 
-output = model.generate(input_ids, max_new_tokens=64)
-print(handle.stats_dict())
-handle.disable()`;
+with Compression.enable(model, "flash", target_memory=0.25) as session:
+    output = model.generate(input_ids, max_new_tokens=64)
+    print(session.stats.snapshot())`;
 
 export function DocsPage() {
   return (
     <main className="page-shell">
       <section className="container-x pt-32 sm:pt-40">
         <div className="max-w-3xl">
-          <p className="eyebrow">Documentation · v0.2</p>
+          <p className="eyebrow">Documentation · v0.3</p>
           <h1 className="page-title">Compress the cache. Keep the model.</h1>
           <p className="page-lede">
             A practical guide to installing kvfold, choosing a method, reading the memory contract,
@@ -39,7 +34,7 @@ export function DocsPage() {
           <p className="body-copy">Use a numeric memory fraction. For example, <code>0.25</code> asks the allocator to target roughly one quarter of the original cache.</p>
           <div className="grid gap-3 sm:grid-cols-3 lg:grid-cols-1">
             <LinkCard number="01" title="Install from source" body="Clone the repo and install it editable." />
-            <LinkCard number="02" title="Enable" body="Call enable_compression once per model." />
+            <LinkCard number="02" title="Enable" body="Call Compression.enable once per model." />
             <LinkCard number="03" title="Measure" body="Inspect stats and validate quality before rollout." />
           </div>
         </div>
@@ -51,9 +46,9 @@ export function DocsPage() {
           <p className="eyebrow">Core concepts</p>
           <h2 className="page-section-title">Choose the trade-off deliberately.</h2>
           <div className="mt-8 space-y-5">
-            <DocRow title="flash" body="Randomized-SVD path; the default starting point for CPU/MPS experimentation." />
-            <DocRow title="jolt" body="Reference Tucker + JL residual path; slower, useful for comparisons." />
-            <DocRow title="low" body="Rank-controlled low-rank baseline." />
+            <DocRow title="flash" body="JoLT with a randomised token-mode SVD; the default method of Compression.enable." />
+            <DocRow title="jolt" body="Partial Tucker factors plus a rotated residual, allocated per layer; never worse than rotated quantisation at equal bytes." />
+            <DocRow title="low" body="Truncated-SVD baseline; rank from ratio or rank." />
             <DocRow title="int4 / int8 / fp8" body="Quantized or cast payloads for predictable memory savings." />
             <DocRow title="pass" body="Identity baseline for integration and regression checks." />
           </div>
@@ -76,11 +71,11 @@ export function DocsPage() {
       <section className="container-x mt-24 border-t border-white/[0.08] pb-24 pt-16 light:border-ink-900/[0.08]" id="benchmarks">
         <p className="eyebrow">Benchmarks</p>
         <h2 className="page-section-title">Reproduce the numbers, then replace them.</h2>
-        <p className="mt-5 max-w-2xl body-copy">The homepage numbers are synthetic CPU reference measurements. Use the repository benchmark scripts for deeper experiments, but treat the output as workload-specific evidence.</p>
+        <p className="mt-5 max-w-2xl body-copy">The homepage numbers are CPU measurements on K/V captured from GPT-2 small. Capture your own model with kvfold capture and rerun them; treat the output as workload-specific evidence.</p>
         <div className="mt-8 grid gap-4 md:grid-cols-3">
-          <CommandCard title="Memory" command="python -m scripts.run_memory_benchmark --T 1024 --dh 128 --ratios 2 3 4 5 8" />
-          <CommandCard title="Speed" command="python -m scripts.run_speed_benchmark --T 1024 --dh 128 --ratio 3" />
-          <CommandCard title="Fidelity" command="python -m scripts.run_table2_reconstruction --T 1024 --ratio 2.0" />
+          <CommandCard title="Memory" command="kvfold benchmark --suite memory --kv tests/fixtures/kv/gpt2.safetensors --ratio 2 --ratio 4 --ratio 8" />
+          <CommandCard title="Speed" command="kvfold benchmark --suite speed --kv tests/fixtures/kv/gpt2.safetensors --ratio 4" />
+          <CommandCard title="Fidelity" command="kvfold benchmark --suite reconstruction --kv tests/fixtures/kv/gpt2.safetensors --ratio 2 --ratio 4 --ratio 8" />
         </div>
       </section>
     </main>

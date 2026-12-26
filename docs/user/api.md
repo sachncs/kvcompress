@@ -1,150 +1,217 @@
-# API reference
+# Using the API
 
-The user-facing API is intentionally small: one entry point
-([`enable_compression`](#enable_compression)) and one handle
-([`CompressionHandle`](#compressionhandle)). Everything else lives in
-`kvfold.core` for users who want to build their own pipelines.
+This page is a guided tour. The [API reference](../reference/index.md) is
+generated from the docstrings and lists every class and method.
 
-## `enable_compression`
+## Top-level names
 
 ```python
-from kvfold import enable_compression
+import kvfold
 
-handle = enable_compression(
-    model,
-    method="flash",  # 'jolt', 'flash', 'low', 'int2', 'int4',
-    # 'int8', 'fp8', 'fp16', 'bf16', 'pass'
-    target_memory=0.25,  # OR ratio=4.0
-    layer_groups=1,
-    bits=(0, 2, 4, 8),
-    seed=0,
+eager = [
+    "Compressor",
+    "Payload",
+    "Stats",
+    "Family",
+    "FORMAT_VERSION",
+    "Jolt",
+    "Flash",
+    "Low",
+    "Int2",
+    "Int4",
+    "Int8",
+    "Float8",
+    "Fp16",
+    "Bf16",
+    "Pass",
+    "Bisect",
+    "Greedy",
+]
+lazy = [
+    "Compression",
+    "CompressionStats",
+    "TargetMemory",
+    "HF",
+    "Cache",
+    "Pool",
+    "Meta",
+    "LayerMeta",
+]
+assert set(eager + lazy) <= set(kvfold.__all__)
+assert kvfold.FORMAT_VERSION == 2
+```
+
+The eager names need only PyTorch. The lazy names import Transformers (or the
+store) the first time you touch them.
+
+## `Compression`: a Hugging Face model
+
+```python-skip
+from kvfold import Compression
+
+session = Compression.enable(
+    model,  # a transformers PreTrainedModel
+    "flash",  # method, default "flash"
+    target_memory=0.25,  # or ratio=4.0, exactly one of the two
+    cache_implementation="dynamic",  # or "dynamic_full"
+    device=None,  # inferred from the model
+    seed=1,  # any further keyword is a compressor option
 )
+model.generate(...)
+print(session.stats.snapshot())  # compress/decompress calls, bytes, ratio
+session.disable()  # idempotent; also done by leaving a `with` block
 ```
 
-### Args
+`Compression.enable` validates everything before touching the model:
 
-| Name | Type | Description |
-|---|---|---|
-| `model` | `PreTrainedModel` | Hugging Face model to patch. |
-| `method` | `str` | Compressor name (see table above). |
-| `target_memory` | `float` | Target memory as a fraction, such as `0.25` for 25% of original memory. Mutually exclusive with `ratio`. |
-| `ratio` | `float` | Target ratio (e.g. `3.0` for 3×). Mutually exclusive with `target_memory`. |
-| `layer_groups` | `int` | Number of contiguous layer groups for the allocator. Paper uses `1`; larger values give finer-grained control. |
-| `bits` | `tuple[int]` | Allowed residual bit-widths. Default `(0, 2, 4, 8)`. |
-| `cache_implementation` | `str` | HF cache implementation; we always use `dynamic` under the hood. |
-| `seed` | `int` | Seed for randomized components. |
+- exactly one of `target_memory` / `ratio` (`ValueError` otherwise);
+- `target_memory` must be a real number in `(0, 1]` (`TargetMemory` raises
+  `TypeError` or `ValueError`);
+- the method must be registered (`UnsupportedMethodError`) and options must be
+  fields of that compressor (`MethodConfigError`).
 
-### Returns
-
-`CompressionHandle` — see below.
-
-### Raises
-
-- `ValueError` if neither or both of `target_memory`/`ratio` is provided.
-- `UnsupportedMethodError` if `method` is unknown.
-
-## `CompressionHandle`
-
-Returned by `enable_compression`.
+If the method has a `ratio` option (`jolt`, `flash`, `low`) the resolved ratio
+is passed to it; fixed-rate methods ignore it. The session exposes `model`,
+`active`, `stats` (a `CompressionStats`) and `adapter`.
 
 ```python
-handle.stats_dict()  # {'compress_calls': 12, 'bytes_original': ..., ...}
-handle.disable()  # restore original behaviour
+import pytest
+
+from kvfold import TargetMemory
+
+assert TargetMemory(0.5).ratio == 2.0
+with pytest.raises(ValueError):
+    TargetMemory(1.5)
+with pytest.raises(TypeError):
+    TargetMemory(True)
 ```
 
-### Methods
-
-- `disable()` — reverts the patch. The model's behaviour returns to baseline.
-- `stats_dict()` — returns a dict of cumulative statistics: compress calls, decompress calls, bytes original / compressed, ratio, memory saved.
-
-### Attributes
-
-- `adapter` — the underlying `HF` instance (for power users).
-- `model` — the patched model.
-- `stats` — a mutable `CompressionStats` object updated by the patched DynamicCache.
-
-## Core compression API
-
-For users who want direct access to the compressor without the HF
-adapter, every compressor implements the same ABC:
+## `Compressor`: tensors in, payloads out
 
 ```python
-from kvfold import Jolt, Flash
+import torch
 
-comp = Flash(ratio=3.0, bits=(0, 2, 4, 8))
-key_payload, value_payload = comp.compress(key, value)
-key_hat, value_hat = comp.restore(key_payload, value_payload)
+from kvfold import Compressor, Jolt
+from kvfold.errors import MethodConfigError, UnsupportedMethodError
+
+compressor = Compressor.create("jolt", ratio=4.0, seed=3)
+assert isinstance(compressor, Jolt) and compressor.ratio == 4.0
+
+direct = Jolt(ratio=4.0, seed=3)  # equivalent: the dataclass itself
+assert direct == compressor
+
+for bad in (lambda: Compressor.create("nope"), lambda: Compressor.create("jolt", rank=4)):
+    try:
+        bad()
+    except (UnsupportedMethodError, MethodConfigError) as error:
+        print(type(error).__name__, error)
 ```
 
-### `Compressor`
+`compress(key, value)` takes two tensors of the same 3-D shape `(m, T, dh)`
+with no empty axis and returns `(key_payload, value_payload)`;
+`restore(key_payload, value_payload)` returns tensors of the original shape
+and dtype. `Compressor.decode(payload)` decodes any payload by its `method`.
 
 ```python
-class Compressor(ABC):
-    method: str
+import torch
 
-    def compress(self, key, value) -> tuple[Payload, Payload]: ...
-    def restore(self, kp, vp) -> tuple[Tensor, Tensor]: ...
-    def stats(self) -> dict[str, Any]: ...
+from kvfold import Compressor
+
+torch.manual_seed(0)
+key, value = torch.randn(4, 96, 32), torch.randn(4, 96, 32)
+compressor = Compressor.create("jolt", ratio=3.0)
+key_payload, value_payload = compressor.compress(key, value)
+
+print(key_payload.method, key_payload.shape, key_payload.dtype)
+print({name: key_payload.metadata[name] for name in ("r_token", "r_feature", "bits")})
+print(sorted(key_payload.data))  # the tensors that are counted
+print(key_payload.bytes_original, key_payload.bytes_compressed)
+
+record = compressor.history()[-1]  # one Stats per compress call
+print(f"{record.compression_ratio:.2f}x in {record.compress_ms:.0f} ms")
 ```
 
-### Concrete compressors
+JoLT payload metadata records `r_token`, `r_feature`, `bits`, the tail
+masses of the truncation and, when a residual is stored, the codec settings
+(`residual_bits`, `residual_seed`, ...). A rank of `(0, 0)` means the payload
+is the rotated quantised tensor alone.
 
-- `kvfold.Jolt(ratio=3.0, bits=(0, 2, 4, 8))`
-- `kvfold.Flash(ratio=3.0, bits=(0, 2, 4, 8))`
-- `kvfold.Pass()` — for ablation.
-- `kvfold.Low(rank=64)` — matrix SVD baseline.
-- `kvfold.IntQuant(bits=4)` — pure int quant.
-
-## Cache API
+## Payload versions
 
 ```python
-from kvfold import Cache, Pool, Meta
+import pytest
+import torch
 
-cache = Cache(compressor=comp)
-cache.store(layer=0, key=k, value=v)
-k_hat, v_hat = cache.retrieve(0)
-cache.memory_used()  # bytes currently occupied
-cache.compression_ratio()
-cache.stats()
+from kvfold import Compressor
+from kvfold.errors import SerializationError
+
+payload, _ = Compressor.create("int4").compress(torch.randn(2, 8, 16), torch.randn(2, 8, 16))
+assert payload.metadata["format_version"] == 2
+payload.metadata["format_version"] = 1
+with pytest.raises(SerializationError):
+    Compressor.decode(payload)
 ```
 
-## Allocator API
+## Choosing an allocator
+
+`Bisect` (the default) bisects a Lagrange multiplier, then spends leftover
+bytes greedily; `Greedy` starts from every cell's cheapest candidate and only
+spends greedily. Pass one with the same target ratio:
 
 ```python
-from kvfold.core.budget import Bisect, Cell
+import torch
 
-cells = [Cell(shape=(8, 256, 64), kind="key"), Cell(shape=(8, 256, 64), kind="value")]
-alloc = Bisect(target_ratio=3.0)
-result = alloc.optimize(cells)
-result.allocations[0].r_token, result.allocations[0].r_feature, result.allocations[0].bits
+from kvfold import Greedy, Jolt
+
+torch.manual_seed(0)
+x = torch.randn(4, 64, 32)
+compressor = Jolt(ratio=4.0, allocator=Greedy(4.0))
+key_payload, value_payload = compressor.compress(x, x.flip(1))
+total = key_payload.bytes_compressed + value_payload.bytes_compressed
+assert (key_payload.bytes_original * 2) / total >= 4.0
 ```
 
-## vLLM integration (Shape A)
+## The cache store
+
+`Cache` holds payloads by layer and reconstructs on read; `Pool` adds
+live-layer tracking on top of any `CacheBackend`. Both accept
+`(B, n_kv, T, dh)` or `(n_kv, T, dh)` tensors.
 
 ```python
-from kvfold.adapter.vllm import export_kv, import_kv
+import torch
 
-# Save a vLLM / HF model's KV cache to disk in compressed form.
-export_kv(model, "kv.safetensors", method="flash", ratio=3.0)
+from kvfold import Cache, Compressor
 
-# Restore it (in this process or a different one).
-import_kv(model, "kv.safetensors")
+cache = Cache(Compressor.create("int8"), max_layers=2)
+for layer in range(3):
+    cache.store(layer, torch.randn(1, 2, 16, 8), torch.randn(1, 2, 16, 8))
+
+assert sorted(cache.layers()) == [1, 2]  # layer 0 was evicted (LRU)
+key, value = cache.retrieve(2)
+print(key.shape, f"{cache.compression_ratio():.2f}x")
+print(cache.metadata().to_dict()["schema_version"])
 ```
 
-The exported file is a single safetensors with one tensor per (layer,
-kind) cell plus a `.meta.json` sidecar. Both functions work with any HF
-or vLLM-style model that exposes a `DynamicCache` via
-`model.past_key_values` / `model.kv_cache` / `model.cache`.
+## Logging
 
-For the deeper vLLM integration that hooks into the block-eviction
-path, see `kvfold.adapter.vllm_offload.Offload`.
+The library logs to the `kvfold` logger hierarchy and attaches only a
+`logging.NullHandler`; it never configures handlers. Applications opt in:
 
-## CLI
+```python
+import logging
 
-```bash
-kvfold version
-kvfold validate [--skip-hf]
-kvfold benchmark [--suite all|memory|speed|reconstruction] [--output-dir PATH]
-kvfold profile --model MODEL_ID [--ratio 3.0]
-kvfold compress --model MODEL_ID --method flash --target 33% --prompt "..."
+logging.basicConfig(level=logging.WARNING)
+logging.getLogger("kvfold").setLevel(logging.INFO)  # or DEBUG for allocator plans
 ```
+
+The CLI's `--log-level` option is the only place kvfold calls
+`logging.basicConfig`.
+
+## Errors
+
+All library errors derive from `kvfold.errors.KVCompressError` and carry a
+stable `code`, a message and an optional hint. The ones you are most likely to
+meet: `UnsupportedMethodError`, `MethodConfigError`, `ShapeError`,
+`CacheValidationError`, `SerializationError`, `AllocatorNoFeasibleError`
+(the requested ratio is not reachable), `DeviceError` and `DTypeError`. See
+[Errors](../dev/errors.md).

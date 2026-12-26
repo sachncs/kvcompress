@@ -96,8 +96,8 @@ export function Benchmarks() {
               Measured, not marketed.
             </h2>
             <p className="mt-5 text-base text-ink-300 light:text-ink-600">
-              Reference numbers captured on a developer CPU box. Reproducible with the scripts
-              shipped in the repo.
+              K/V captured from GPT-2 small, measured on a developer CPU. Reproducible with
+              kvfold benchmark and the fixture shipped in the repo.
             </p>
           </div>
         </Reveal>
@@ -166,8 +166,8 @@ export function Benchmarks() {
 
         <Reveal delay={0.2}>
           <p className="mx-auto mt-8 max-w-3xl text-center text-xs text-ink-500 light:text-ink-500">
-            These are CPU-only reference numbers, not paper-reproduction data. GPU benchmarks and
-            needle-in-haystack sweeps are tracked on the project roadmap.
+            These are CPU-only measurements of this implementation, not paper-reproduction data.
+            GPU timings, long contexts and perplexity have not been measured yet.
           </p>
           <details className="mx-auto mt-6 max-w-3xl rounded-2xl border border-white/[0.08] p-4 text-left light:border-ink-900/[0.08]">
             <summary className="cursor-pointer text-sm font-medium text-ink-200 light:text-ink-800">

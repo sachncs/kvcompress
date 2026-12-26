@@ -1,72 +1,85 @@
-# vLLM integration
+# vLLM
 
-kvfold ships with two vLLM integration paths. Both are optional and
-require ``vllm>=0.19,<1.0`` for the Shape B offload handler. Shape A remains
-the more portable export/import path, but should still be tested against the
-installed vLLM release before deployment.
+kvfold has two vLLM integrations. Neither has been verified end to end on a
+GPU deployment; treat them as experimental and test them against your vLLM
+version.
 
-## Shape A: ``export_kv`` / ``import_kv``
+## Export and import: `VllmBridge`
 
-Save a model's KV cache to disk (safetensors), load it back. Useful
-for warm-starting a vLLM worker from a precomputed cache, or moving
-state between machines.
+`kvfold.adapter.vllm.VllmBridge` compresses a model's live KV cache to disk
+and loads it back, for example to warm-start another worker. It needs only
+`safetensors`, not vLLM.
 
-```python
-from kvfold.adapter.vllm import export_kv, import_kv, is_vllm_available
+- `VllmBridge.export_kv(model, path, *, method="flash", compressor=None,
+  **options)` compresses every layer of the cache found at
+  `model.past_key_values`, `model.kv_cache` or `model.cache` (each layer must
+  expose `.keys` and `.values`) and writes `path` (safetensors, one tensor per
+  `{layer}/{kind}/{name}`) plus a JSON sidecar `path + ".meta.json"`. Both
+  files are written to temporary names and moved into place atomically.
+- `VllmBridge.import_kv(model, path, *, strict=True)` validates the sidecar's
+  `format_version` (must equal `kvfold.FORMAT_VERSION`), decodes every cell,
+  and only then writes the tensors into the model's cache, so a malformed
+  file never leaves the cache half-written. It raises `SerializationError`
+  on version mismatch or malformed cells (with `strict=False` malformed cells
+  are skipped).
 
-if is_vllm_available():
-    meta = export_kv(model, "/tmp/kv.safetensors", method="flash", ratio=3.0)
-    # ... later ...
-    import_kv(model, "/tmp/kv.safetensors", target_memory=0.50)
-```
-
-* The exported file is a plain safetensors tensor store. No vLLM
-  import is required to read the bytes — only the sidecar
-  ``.meta.json``.
-* The compressor method (``flash``, ``jolt``, ``int4``, ...) is
-  recorded in the sidecar so the importer can rebuild.
-* ``target_memory=1.0`` is a no-compression passthrough shortcut.
-
-## Shape B: ``Offload`` vLLM OffloadHandler
-
-Patch the vLLM V1 kv-offload worker so it compresses blocks as they
-move between GPU and host memory.
+A self-contained round trip with a stand-in model:
 
 ```python
-from kvfold.adapter import Offload
-from kvfold.api import build_compressor
+import tempfile
+from pathlib import Path
+from types import SimpleNamespace
 
-handler = Offload(build_compressor("flash", ratio=3.0))
-# Register with vLLM via the vllm.v1.kv_offload worker hook
+import torch
+
+from kvfold.adapter.vllm import VllmBridge
+
+
+def toy_model(layers: int) -> SimpleNamespace:
+    cache_layers = [
+        SimpleNamespace(keys=torch.randn(1, 2, 32, 16), values=torch.randn(1, 2, 32, 16))
+        for _ in range(layers)
+    ]
+    return SimpleNamespace(past_key_values=SimpleNamespace(layers=cache_layers))
+
+
+source, target = toy_model(2), toy_model(2)
+with tempfile.TemporaryDirectory() as folder:
+    path = Path(folder) / "kv.safetensors"
+    meta = VllmBridge.export_kv(source, path, method="int8")
+    assert VllmBridge.sidecar_path(path).exists()
+    VllmBridge.import_kv(target, path)
+
+restored = target.past_key_values.layers[0].keys
+original = source.past_key_values.layers[0].keys
+print(restored.shape, float((restored - original.reshape(restored.shape)).abs().max()))
 ```
 
-The handler implements the vLLM ``OffloadingHandler`` protocol; refer
-to ``docs/dev/gpu.md`` for the manual verification steps (CUDA
-required).
+## Offload handler: `Offload`
 
-## Method names
-
-Both helpers accept the same ``method`` keyword as
-:func:`kvfold.api.enable_compression`:
-
-| 0.2.0 method | Compression |
-|--------------|--------------|
-| ``jolt``     | Partial Tucker + JL-residual (paper-faithful) |
-| ``flash``    | Randomised-SVD JoLT (paper-faithful) |
-| ``low``      | Pure low-rank SVD baseline |
-| ``int2`` / ``int4`` / ``int8`` | Per-cell integer quantisation |
-| ``fp8``      | IEEE E4M3 / E5M2 quantisation |
-| ``fp16`` / ``bf16`` | Dtype-only halving |
-| ``pass``     | No compression |
-
-## Migrating from 0.1.x
+`kvfold.adapter.vllm_offload.Offload` implements the three methods of vLLM's
+`OffloadingHandler` (`transfer_async`, `get_finished`, `wait`) and compresses
+blocks with any `Compressor` as they move between GPU and host memory.
+`OffloadSupport` probes the installed vLLM:
 
 ```python
-# 0.1.x
-export_kv(model, path, method="flash", ratio=3.0)
+from kvfold.adapter.vllm_offload import OffloadSupport
 
-# 0.2.0
-export_kv(model, path, method="flash", ratio=3.0)
+print(OffloadSupport.available(), OffloadSupport.installed_version())
+print(OffloadSupport.MIN_VLLM, OffloadSupport.MAX_VLLM)  # supported range [min, max)
 ```
 
-See the :doc:`migration` page for the full table.
+Constructing the handler on a machine with an unsupported vLLM raises
+`VLLMAPIDriftError`; without vLLM the block-level data path
+(`compress_block`, `decompress_block`) still works and is what the unit tests
+exercise.
+
+```python-skip
+from kvfold import Compressor
+from kvfold.adapter.vllm_offload import Offload
+
+handler = Offload(Compressor.create("flash", ratio=3.0))
+# Register the handler with vLLM's offloading worker for your vLLM version.
+```
+
+See [GPU verification](../dev/gpu.md) for the manual hardware checks.

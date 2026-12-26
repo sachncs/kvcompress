@@ -1,4 +1,4 @@
-name: Deploy site to GitHub Pages
+name: Deploy site and docs to GitHub Pages
 
 on:
   push:
@@ -46,13 +46,29 @@ jobs:
           npx playwright install --with-deps chromium
           npm run test:e2e
 
+      - uses: astral-sh/setup-uv@v5
+
+      # mkdocstrings reads the source statically, so the docs build does not
+      # need kvfold's runtime dependencies (PyTorch, Transformers).
+      - name: Build API and user documentation (MkDocs, strict)
+        run: >
+          uv run --no-project --python 3.12
+          --with "mkdocs>=1.5" --with "mkdocs-material>=9" --with "mkdocstrings[python]"
+          mkdocs build --strict --config-file mkdocs.yml --site-dir build/docs
+
+      - name: Assemble Pages artifact (site at /, docs at /docs/)
+        run: |
+          mkdir -p pages/docs
+          cp -R site/dist/. pages/
+          cp -R build/docs/. pages/docs/
+
       - name: Setup Pages
         uses: actions/configure-pages@v4
 
       - name: Upload artifact
         uses: actions/upload-pages-artifact@v3
         with:
-          path: site/dist
+          path: pages
 
   deploy:
     needs: build

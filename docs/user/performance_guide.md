@@ -1,217 +1,83 @@
-# Performance guide
+# Choosing a ratio
 
-This page is about squeezing the most out of `kvfold` for your
-specific workload.
+Every number on this page comes from `results/*.json` or from commands shown
+in [Measured results](../research/results.md): captured GPT-2 small K/V
+(layers 0, 5, 11; 256 tokens; float16; `(12, 256, 64)`), on a macOS Apple
+Silicon CPU. Your model, context and hardware will differ, so measure.
 
-## TL;DR
+## Quality
 
-- **Default to 3× (`target_memory=0.33`).** This is within the paper's
-  reported high-fidelity "free zone" for both GQA and MHA models; validate
-  perplexity and task quality on your own model.
-- **Use `flash`, not `jolt`.** 5-13× faster at matched quality.
-- **Layer groups are usually unnecessary.** The paper's default is
-  `layer_groups=1`; use > 1 only if you have a measured reason.
-- **Residual bits default to `(0, 2, 4, 8)`.** The allocator picks
-  per-cell; don't fix it unless you have a hardware reason.
+Combined relative error (K and V, weighted by their energy) per layer:
 
-## Picking a compression ratio
-
-The paper reports a **2-3×** high-fidelity band for both GQA and MHA models
-under its stated evaluation setup. Within this band, the reported perplexity
-drift was small; outside it, the architectures diverge. These are not a
-guarantee for arbitrary models or workloads:
-
-| Ratio | Mistral-7B (GQA) | LLaMA-2-13B (MHA) | Recommendation |
-|---|---|---|---|
-| 1× (baseline) | 6.28 PPL | 5.39 PPL | No compression. |
-| 2× | 6.28 PPL | 5.39 PPL | **Free zone — default.** |
-| 3× | 6.29 PPL | 5.39 PPL | **Paper-reported band — validate before production.** |
-| 4× | 6.64 PPL | 6.86 PPL | GQA: OK. MHA: starts to hurt. |
-| 5× | 7.01 PPL | 9.07 PPL | GQA: still OK. MHA: unusable. |
-| 8× | — | — | Lossy on both. |
-
-Source: paper Table 1 (Mistral-7B-v0.3 and LLaMA-2-13B on WikiText-2/C4 at
-T=1024).
-
-### Default for production
-
-```python
-enable_compression(model, method="flash", target_memory=0.33)
-```
-
-That's 3×. Both GQA and MHA models stay in the free zone.
-
-### Aggressive for GQA-only deployments
-
-If you've confirmed your model is GQA (Mistral, Qwen2, Gemma2), you
-can push harder:
-
-```python
-enable_compression(model, method="flash", target_memory=0.20)  # 5×
-enable_compression(model, method="flash", target_memory=0.14)  # 7×
-```
-
-### Stay in the free zone for MHA
-
-If your model is MHA (LLaMA-1/2, Phi-2), stay at 3× and below:
-
-```python
-enable_compression(model, method="flash", target_memory=0.33)  # 3× max
-```
-
-## FlashJoLT vs JoLT
-
-| | JoLT (exact) | FlashJoLT (randomised) |
+| Target | JoLT (layers 0 / 5 / 11) | Nearest quantiser (layers 0 / 5 / 11) |
 |---|---|---|
-| Compression-time SVD | `O(min(m, T)² · dh)` | `O(sketch · dh)` where sketch = `min(rank+oversample, q_cap)` |
-| Decompression | Identical | Identical |
-| Quality in free zone | Reference | Within `|Δ| ≤ 0.003` |
-| Quality outside free zone | Reference | Slightly worse (capped sketch) |
+| 2x | 0.010 / 0.020 / 0.029 at 2.00x to 2.03x | `int8` 0.009 / 0.010 / 0.012 at 2.00x |
+| 3x | 0.046 / 0.050 / 0.092 at 3.02x | none: `int8` is 2x, `int4` is 3.99x |
+| 4x | 0.068 / 0.100 / 0.147 at 4.02x to 4.03x | `int4` 0.127 / 0.133 / 0.131 at 3.99x |
+| 6x | 0.109 / 0.177 / 0.277 at 6.02x to 6.07x | none |
+| 8x | 0.184 / 0.272 / 0.390 at 8.08x to 8.15x | `int2` 0.419 / 0.443 / 0.381 at 7.96x |
 
-FlashJoLT's `q_cap` policy:
+Reading it:
 
+- At 2x, `int8` wins: it sits at 1.997x, just under a 2x budget, so JoLT
+  cannot afford 8-bit codes for every element and must mix in fewer bits.
+  If you want 2x, use `int8`.
+- At 3x and 6x there is no integer quantiser; JoLT gives you the point.
+- At 4x and 8x JoLT wins clearly on layers 0 and 5 and loses slightly on
+  layer 11, whose keys and values carry similar energy and are not low rank.
+- `low` (plain SVD) is far worse everywhere (0.31 to 0.80).
+
+## Speed
+
+JoLT compress costs about 190 to 270 ms per layer for `(12, 256, 64)` K and V
+on this CPU; Flash 165 to 315 ms; restore 1.4 to 3.9 ms (`results/speed.json`).
+Most of JoLT's time goes into measuring the cell before allocating: mode
+spectra, plus the real residual codec run on the tensor and on a pilot
+truncation for every candidate width. In a spot check on layer 5 at 4x
+(three runs, `Jolt.cells` timed separately), that took 118 to 155 ms of a
+187 to 229 ms compress call. Integer quantisation takes 1 to 28 ms.
+
+With the Hugging Face integration each decoding step recompresses every
+layer, so JoLT adds that cost per layer per token. Prefer it for caches that
+are written once and read many times (prompt caching, offload, export), or
+use `int4`/`int8` for per-token recompression.
+
+## Error accumulation during generation
+
+The Hugging Face cache reconstructs a layer, appends the new tokens and
+compresses the whole layer again. Error from earlier steps is therefore
+carried into the next encoding. The integration tests check that generation
+runs and that the cache stores compressed bytes; they do not bound quality
+over long generations. Measure perplexity on your workload:
+
+```bash
+uv sync --extra paper
+uv run kvfold perplexity --model gpt2 --method jolt --ratio 1 --ratio 3 --ratio 4
 ```
-q_cap = min(max(q_min(R), ⌈T / 32⌉), 512)
-q_min(R) = 32 if R ≤ 4 else 64
-```
 
-For `T ≤ 1024`, the cap is `q_min(R)` — i.e. a no-op. FlashJoLT and
-JoLT are bit-identical (modulo the sketch's random seed) for short
-contexts. The cap grows as `O(log T)` for long contexts, which is
-why FlashJoLT is the right choice for `T ≥ 8K`.
+## Residual widths
 
-## Layer groups
-
-The allocator can split the model into `layer_groups` independent
-groups, each with its own `(r_T, r_d, b)` decision:
+`bits` limits the residual widths JoLT may use. Removing widths can only
+raise error at a given budget, but it can simplify downstream kernels:
 
 ```python
-enable_compression(model, method="flash", target_memory=0.33, layer_groups=4)
+from kvfold import Compressor
+
+factors_only = Compressor.create("jolt", ratio=4.0, bits=(0,))
+four_bit = Compressor.create("jolt", ratio=4.0, bits=(0, 4))
+print(factors_only.bits, four_bit.bits)
 ```
-
-The paper's default is `layer_groups=1` and ablation A5 shows per-group
-allocation beats uniform by up to **1 PPL at 4×**. In the free zone
-(2-3×) the difference is within noise. **Use `layer_groups > 1` only
-if you have a measured reason** (e.g. you have a heterogeneous model
-with very different early vs late layer characteristics).
-
-## Residual bit-widths
-
-The allocator picks per-cell from the `bits` tuple. Default is
-`(0, 2, 4, 8)` matching the paper.
-
-```python
-# Restrict to {0, 4} if your hardware doesn't support 2-bit ops efficiently.
-enable_compression(model, method="flash", target_memory=0.33, bits=(0, 4))
-```
-
-The paper's bit-grid ablation (Table 3) shows quality saturates at
-**4 bits**: 4 → 8 buys nothing measurable at 2×. 8-bit residual
-also can't fit the budget at 2×, so 4 is the quality knee **and** the
-only feasible default above 2×.
-
-## Pre-RoPE vs post-RoPE key compression
-
-JoLT compresses keys **before** RoPE and re-applies the rotation at
-decode. The paper's Appendix C shows this is meaningfully better:
-
-| Model | pre-RoPE | post-RoPE |
-|---|---|---|
-| Mistral-7B (2×) | 0.0095 rel err | 0.0162 rel err (+70%) |
-| Mistral-7B (3×) | 0.0379 rel err | 0.0489 rel err (+29%) |
-| LLaMA-2-13B (2×) | — | +22% to +44% |
-
-Implementation note: the cache sees *unrotated* keys. The RoPE
-application is downstream of the cache, so the model's standard
-forward pass reapplies the rotation to the decompressed K. This is
-the paper's recommended setting.
-
-## Multi-GPU and device handling
-
-The compressor runs on whatever device the cache tensors live on.
-If you move the model to CUDA after `enable_compression`, the cache
-follows it via `DynamicCache.update`'s standard device-tracking.
-
-The HF adapter does not currently support tensor-parallel cache
-sharding — that's an open problem for vLLM-mode deployment. Use the
-vLLM adapter instead (see [research/paper_notes.md](../research/paper_notes.md#vllm-integration)).
-
-## Decode-time cost
-
-Compression happens once at every cache update. Decompression
-happens once at every cache read (i.e., every attention call). On
-long contexts, decompression is the dominant cost; on short contexts
-(T < 512), compression dominates.
-
-The cache manager keeps the last appended slice in *uncompressed*
-form when possible, so the first attention call after a write skips
-the decompression step. This is most helpful for short contexts.
 
 ## Memory accounting
 
-`handle.stats_dict()` returns:
+- `Payload.bytes_compressed` counts every tensor the payload stores.
+- `Payload.bytes_resident` counts allocator-visible storage, counting shared
+  storage once.
+- `CompressionStats` reports both for a whole Hugging Face session.
 
-```python
-{
-    "compress_calls": int,  # number of layer-write events
-    "decompress_calls": int,  # number of layer-read events
-    "bytes_original": int,  # uncompressed bytes across all events
-    "bytes_compressed": int,  # bytes in the compressed payloads
-    "bytes_resident": int,  # backing tensor-storage bytes
-    "ratio": float,  # bytes_original / bytes_compressed
-    "memory_saved_bytes": int,  # bytes_original - bytes_compressed
-}
-```
+## Devices
 
-These update live as `model.generate` runs. Use them in your eval
-loop to record the actual compression ratio achieved.
-
-## Common anti-patterns
-
-1. **Don't change `model.dtype` after enabling.** The cache will
-   re-cast but the compressor state was bound to the original dtype.
-
-2. **Don't disable mid-generation.** The patched `DynamicCache` will
-   route the in-flight reads to nowhere.
-
-3. **Don't use `jolt` for `T ≥ 8K` contexts.** The exact SVD becomes
-   the bottleneck. Use `flash`.
-
-4. **Don't expect `jolt` and `flash` to be bit-identical at long
-   contexts.** FlashJoLT's sketch is non-deterministic across seed
-   choices. The cap policy is deterministic, but the sketch matrix
-   within the cap is not.
-
-5. **Don't fix `bits=(8,)` only.** Restricting the allocator to
-   8-bit residual limits its flexibility at high ratios. Default
-   `(0, 2, 4, 8)` is correct.
-
-6. **Don't enable compression during training.** JoLT is inference-
-   only.
-
-## Profiling
-
-```python
-from kvfold.runtime.profile import Profile
-
-prof = Profile()
-with prof.record("compress", bytes_in=K.numel() * K.element_size()):
-    kp, vp = comp.compress(K, V)
-
-print(prof.summary())
-# {'compress': {'count': 1, 'total_ms': 12.3, 'mean_ms': 12.3, ...}}
-```
-
-The profiler is passive (it doesn't change the algorithm) and can be
-disabled via `prof._enabled = False` to remove the overhead entirely.
-
-## What's next
-
-- [user/long_context.md](long_context.md) — needle-in-haystack
-  workflows
-- [research/free_zone.md](../research/free_zone.md) — when the free
-  zone holds and when it doesn't
-- [research/reproduction_notes.md](../research/reproduction_notes.md) —
-  what we did and didn't reproduce
-- [benchmarks/overview.md](../benchmarks/overview.md) — running
-  benchmarks on your model
+`Compression.enable(..., device=None)` keeps stored tensors on the model's
+device. Flash's randomised SVD and spectrum measurement run on CPU for MPS
+inputs because MPS lacks the needed LAPACK kernels; FP8 is not supported on
+MPS. CUDA has not been benchmarked.

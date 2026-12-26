@@ -2,11 +2,12 @@
 
 ## Requirements
 
-- Python 3.11 or newer
-- PyTorch 2.5 or newer
-- transformers 4.45 or newer
+- Python 3.11, 3.12 or 3.13
+- PyTorch `>=2.5,<3`
+- Transformers `>=4.45,<5`
+- Typer, NumPy and safetensors (installed automatically)
 
-## pip
+## From PyPI
 
 ```bash
 pip install kvfold
@@ -14,12 +15,17 @@ pip install kvfold
 
 ## Optional extras
 
+| Extra | Installs | Needed for |
+|---|---|---|
+| `bench` | matplotlib, pandas, datasets | benchmark plots, WikiText-2 |
+| `paper` | datasets | `kvfold perplexity` on WikiText-2 |
+| `vllm` | `vllm>=0.19,<1.0` | the vLLM offload handler |
+| `triton` | triton | the optional fused Tucker reconstruction kernel |
+| `dev` | pytest, pytest-cov, hypothesis, ruff, mypy, vulture, pydocstyle | development |
+| `docs` | mkdocs, mkdocs-material | building these docs (see [Setup](../dev/setup.md) for the extra `mkdocstrings[python]` plugin) |
+
 ```bash
-pip install "kvfold[triton]"   # Triton kernels for reconstruction / JL
-pip install "kvfold[vllm]"     # vLLM adapter (Shape A: export/import helpers; Shape B: KVCacheOffloadWorker subclass requires a CUDA box to validate)
-pip install "kvfold[bench]"    # matplotlib, datasets, pandas for benchmarks
-pip install "kvfold[dev]"      # pytest, ruff, mypy, hypothesis
-pip install "kvfold[docs]"     # mkdocs for documentation
+pip install "kvfold[bench]"
 ```
 
 ## From source
@@ -27,15 +33,16 @@ pip install "kvfold[docs]"     # mkdocs for documentation
 ```bash
 git clone https://github.com/sachncs/kvcompress
 cd kvcompress
-pip install -e ".[dev,bench,docs]"
+uv sync --locked --extra dev
 ```
 
-## Verifying the install
+## Verify
 
 ```bash
 kvfold version
-kvfold validate
+kvfold validate --skip-hf
 ```
 
-`validate` runs a smoke test on synthetic K/V and (if `transformers` is
-installed) on a small HF model.
+`validate` round-trips synthetic K/V through `jolt` and `flash` and prints the
+relative error. Without `--skip-hf` it also generates five tokens with GPT-2
+under compression, which downloads the model on first use.

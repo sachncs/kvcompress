@@ -1,77 +1,80 @@
 # Concepts
 
-This page explains the building blocks the rest of the documentation
-assumes you know. If you're new to KV-cache compression, read this top to
-bottom; if you've worked with Palu, KIVI, or xKV before, skim the
-*allocator* section.
+## The KV cache
 
-## KV cache
+An autoregressive transformer keeps the key and value projections of every
+previous token so it does not recompute them. For each layer the cache holds
+one key and one value tensor; kvfold views each as a third-order tensor of
+shape `(m, T, dh)`: `m` merges batch and KV heads, `T` is the token axis and
+`dh` the head dimension. A 4-D `(B, n_kv, T, dh)` tensor is reshaped to
+`(B·n_kv, T, dh)` before compression (`Cache.normalize`).
 
-Every autoregressive transformer caches the key and value projections of
-all previous tokens so it doesn't have to recompute them. For a model with
-``L`` layers, ``B`` batch size, context length ``T``, and per-head dim
-``dh``, the cache is ``O(B · T · L · n_kv · dh)`` floats.
+## Ratios
 
-Once ``T`` is large, the cache becomes the dominant memory cost — more
-than the model weights themselves. The cache is also persistent: prompt
-caching, beam search, and parallel sampling all keep many cached prefixes
-alive at once.
+All ratios are `bytes_original / bytes_compressed`, where `bytes_original`
+uses the **input dtype**. Compressing a float16 cache with `int8` is therefore
+about 2x, not 4x. Every byte a payload stores is a tensor in `Payload.data`,
+and `Payload.bytes_compressed` counts exactly those tensors; there is no
+hidden metadata cost besides small Python scalars in `Payload.metadata`.
 
-## Tucker decomposition
+## Partial Tucker factors
 
-A 3-D tensor ``X ∈ R^{m × T × d}`` can be approximated by Tucker
-decomposition as a small *core* tensor ``G ∈ R^{m × r_T × r_d}`` multiplied
-by three basis matrices ``U^{(m)}, U^{(T)}, U^{(d)}``. JoLT uses
-*partial* Tucker: identity bases on the head/layer axis (mode 0), with
-rank truncation only on the token and feature modes. ST-HOSVD computes
-this in one pass by truncating each mode's leading singular subspace.
+JoLT approximates `X` by a core `G` of shape `(m, rT, rd)` and two bases with
+orthonormal columns, `U_T` (`T × rT`) and `U_d` (`dh × rd`):
 
-## Johnson-Lindenstrauss projection
-
-A random Gaussian or ±1 matrix ``Π ∈ R^{d × d}`` is approximately
-distance-preserving: for any vector ``x``, ``||Πx|| ≈ ||x||``. JoLT uses
-JL to *rotate* the residual ``R = X - X̂`` before quantizing it; the
-rotated residual has near-uniform energy distribution, so low-bit
-quantization is uniform in quality across all dimensions.
-
-## Joint allocator
-
-For a target byte budget ``B``, the allocator chooses per-(layer group,
-K/V) (r_token, r_feature, residual_bits) that minimize reconstruction
-error. The Lagrangian relaxation ``L(λ) = Σ [e + λ·s]`` decouples across
-cells, so each cell is solved by an exhaustive grid search and ``λ`` is
-found by bisection to hit the global budget.
-
-The cost and error model follow the paper (Eqs. 1 and 2):
-
-```
-s_{g,t}(rT, rd, b) = (m·rT·rd + T·rT + dh·rd) · 2 + (b/8) · m · T · dh   (bytes)
-e_{g,t}(rT, rd, b) ≈ ε²(b) · τ_{g,t}(rT, rd)                          (error)
+```text
+X_hat = einsum("mar,ta,dr->mtd", G, U_T, U_d)
 ```
 
-## Compression methods
+The head mode is kept at full rank ("partial" Tucker). The factors are
+computed by sequentially truncated HOSVD: the feature mode first, then the
+token mode of the projected tensor (`kvfold.core.tucker.PartialTucker`).
 
-`kvfold` ships several methods, all of which implement the same
-`Compressor` ABC:
+## The rotated residual
 
-| Method | Description |
-|---|---|
-| `jolt` | Paper-faithful JoLT (exact token-mode SVD). |
-| `flash` | Randomized-SVD variant. **Default.** |
-| `low` | Matrix SVD baseline (2-D factorization). |
-| `int2`/`int4`/`int8` | Pure integer quantization. |
-| `fp8` | FP8 storage. |
-| `fp16`/`bf16` | Half-precision storage. |
-| `pass` | No compression (passthrough). |
+Whatever the factors miss, `R = X - X_hat`, is stored by
+`kvfold.core.residual.ResidualCodec`:
 
-## Cap-implementation detail
+1. each `dh`-vector of `R` is multiplied by a seeded **orthogonal** matrix;
+2. the rotated vectors are quantised to 2, 4 or 8 bits with per-channel
+   scales;
+3. decoding dequantises and multiplies by the transpose, which is the exact
+   inverse of the rotation.
 
-The Hugging Face adapter works by patching `DynamicCache`. Every
-`DynamicCache.update` call (which happens once per layer per generation
-step) compresses the just-appended K/V slice. The next attention call
-triggers `DynamicCache.__getitem__`, which decompresses back into the
-layer's K/V tensors. The model then runs its standard attention code.
+Rotation spreads outlier channels across all coordinates so a uniform
+quantiser fits. Only the seed is stored, never the matrix.
 
-Compression happens on the **CPU/GPU** the cache is on. If you move the
-model to CUDA after `enable_compression`, you may also need to move the
-cache — see [Performance guide](performance_guide.md).
+## The allocator
+
+For every cell (one layer's keys or values) the allocator chooses
+`(rT, rd, b)`: token rank, feature rank and residual width, where `b` is in
+`{0, 2, 4, 8}` and `b = 0` means no residual. Rank `(0, 0)` means no
+factors, i.e. plain rotated quantisation. The allocator minimises the
+predicted total squared error of the layer's K and V under the budget
+`bytes_original / ratio`, using an exact byte model and error predictions
+measured on the data. See the [algorithm walkthrough](../research/algorithm.md).
+
+The budget is **per layer**. K and V of a layer share one budget, so a layer
+whose keys carry most of the energy spends most of its bytes on keys, but
+bytes are not moved between layers.
+
+## Payloads and format versions
+
+A `Payload` holds `method`, `shape`, `dtype`, `metadata` (serialisable
+scalars, including `format_version`) and `data` (tensors). The current layout
+is `kvfold.FORMAT_VERSION == 2`; `Compressor.decode` rejects payloads with any
+other version rather than misreading them.
+
+## How the Hugging Face integration works
+
+`Compression.enable` wraps the model's cache-preparation hook so that only
+this model's generation cache becomes a compressed `DynamicCache` subclass.
+That cache keeps only metadata and compressed payloads (in a `Pool`); on each
+update it reconstructs the layer's K/V for the current attention call,
+appends the new tokens and compresses the result again. `disable()` removes
+the wrapper and restores the model's previous cache settings.
+
+This means every decoding step recompresses each layer. With `jolt` or
+`flash` that costs a few hundred milliseconds per layer on a CPU (see
+[Measured results](../research/results.md)), so the integration is best
+suited to experiments and long-lived caches, not latency-critical decoding.

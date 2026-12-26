@@ -1,17 +1,15 @@
 # Developer guide
 
-The dev guide covers how `kvcompress` is built, how to extend it, and how
-to keep it healthy.
+How `kvfold` is built, how to extend it, and how to keep it healthy.
 
-## Contents
-
-- [Setup](setup.md) — local environment.
-- [Architecture](architecture.md) — module map and data flow.
-- [Style](style.md) — ruff, mypy, docstrings.
-- [Testing](testing.md) — unit / integration / property.
-- [Compatibility](compatibility.md) — declared ranges and verified surfaces.
-- [Reproducibility](reproducibility.md) — seeds, devices, and benchmark provenance.
-- [Errors](errors.md) — typed failures and recovery policy.
-- [Adding a compressor](adding_a_compressor.md)
-- [Release process](release.md) — versioning, changelog.
-- [Debugging](debugging.md) — logging, common pitfalls.
+- [Setup](setup.md): environment, gates, building these docs.
+- [Architecture](architecture.md): package layering and data flow.
+- [Style](style.md): naming, classes, docstrings, logging.
+- [Testing](testing.md): contract, property, integration and docs tests.
+- [Adding a compressor](adding_a_compressor.md).
+- [Errors](errors.md): typed failures and recovery policy.
+- [Compatibility](compatibility.md): declared ranges and what is verified.
+- [Reproducibility](reproducibility.md): seeds, devices and provenance.
+- [Debugging](debugging.md): logging and inspection recipes.
+- [GPU verification](gpu.md): manual CUDA, Triton and vLLM checks.
+- [Release](release.md).
