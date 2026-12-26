@@ -17,8 +17,12 @@ kvfold --log-level INFO benchmark --suite speed --length 1024 --head-dim 128 --r
     --output-dir results/synthetic
 
 echo "== perplexity grid (Table 1; needs the paper extra) =="
+mkdir -p results/paper
 kvfold --log-level INFO perplexity --model gpt2 --length 1024 \
     --ratio 1 --ratio 2 --ratio 3 --ratio 4 --ratio 5 --ratio 8 \
-    --output results/perplexity.json || true
+    --output results/paper/perplexity_grid.json || true
+
+echo "== perplexity at equal memory (results/perplexity.json) =="
+python scripts/measure_perplexity.py || true
 
 echo "== done. results in ./results/ =="
