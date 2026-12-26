@@ -520,18 +520,31 @@ class Allocator(ABC):
             AllocatorNoFeasibleError: if even the cheapest candidates exceed
                 the budget.
         """
+        plan = self.attempt(cells, cost, noise)
+        if isinstance(plan, AllocatorNoFeasibleError):
+            raise plan
+        return plan
+
+    def attempt(
+        self, cells: Sequence[Cell], cost: CostModel, noise: QuantisationNoise
+    ) -> Plan | AllocatorNoFeasibleError:
+        """Like :meth:`optimize`, but return the infeasibility instead of raising it.
+
+        Callers that have a fallback for an infeasible budget branch on the
+        result type.
+        """
         if not cells:
             return Plan(target_ratio=self.target_ratio)
         grids = [CandidateGrid.build(cell, cost, noise, self.grid) for cell in cells]
         if any(grid.cost.numel() == 0 for grid in grids):
-            raise AllocatorNoFeasibleError(target_ratio=self.target_ratio, achieved_ratio=1.0)
+            return AllocatorNoFeasibleError(target_ratio=self.target_ratio, achieved_ratio=1.0)
         original = sum(cost.original(cell.shape) for cell in cells)
         # Relative 1e-9 slack: a ratio computed as ``original / bytes`` must
         # admit exactly ``bytes`` despite floating-point rounding.
         budget = math.floor(original / self.target_ratio * (1 + 1e-9))
         cheapest = sum(int(grid.cost[0]) for grid in grids)
         if cheapest > budget:
-            raise AllocatorNoFeasibleError(
+            return AllocatorNoFeasibleError(
                 target_ratio=self.target_ratio, achieved_ratio=original / cheapest
             )
         start, multiplier = self.initial(grids, budget)

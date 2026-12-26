@@ -42,7 +42,7 @@ from kvfold.core.budget import (
 from kvfold.core.jl import Distribution, ProjectionCache
 from kvfold.core.residual import ResidualCodec
 from kvfold.core.tucker import PartialTucker, Tucker
-from kvfold.errors import AllocatorNoFeasibleError
+from kvfold.errors import AllocatorNoFeasibleError, MethodConfigError
 
 __all__ = ["Jolt"]
 
@@ -95,14 +95,20 @@ class Jolt(Compressor):
     def __post_init__(self) -> None:
         """Validate options and build the default allocator."""
         if self.ratio <= 1.0:
-            raise ValueError(f"ratio must be > 1.0; got {self.ratio}")
+            raise MethodConfigError(self.method, "ratio", f"must be > 1.0; got {self.ratio}")
         widths = tuple(sorted({int(width) for width in self.bits}))
         if not widths or not set(widths) <= {0, 2, 4, 8}:
-            raise ValueError(f"bits must be a non-empty subset of (0, 2, 4, 8); got {self.bits}")
+            raise MethodConfigError(
+                self.method, "bits", f"must be a non-empty subset of (0, 2, 4, 8); got {self.bits}"
+            )
         if self.dtype not in self.factor_dtypes:
-            raise ValueError(f"dtype must be one of {self.factor_dtypes}; got {self.dtype}")
+            raise MethodConfigError(
+                self.method, "dtype", f"must be one of {self.factor_dtypes}; got {self.dtype}"
+            )
         if self.distribution not in ("gaussian", "rademacher"):
-            raise ValueError(f"unknown distribution {self.distribution!r}")
+            raise MethodConfigError(
+                self.method, "distribution", f"unknown distribution {self.distribution!r}"
+            )
         self.bits = widths
         if self.allocator is None:
             self.allocator = Bisect(self.ratio)
@@ -304,9 +310,8 @@ class Jolt(Compressor):
             self.relative_error(x, payload) for x, payload in zip(sources, payloads, strict=True)
         )
         residual_only = replace(self.allocator, grid=replace(self.allocator.grid, factored=False))
-        try:
-            fallback = residual_only.optimize(cells, cost, noise)
-        except AllocatorNoFeasibleError:
+        fallback = residual_only.attempt(cells, cost, noise)
+        if isinstance(fallback, AllocatorNoFeasibleError):
             log.debug("jolt: residual-only plan infeasible at this budget; keeping factored plan")
             return payloads
         exact = sum(pick.error for pick in fallback.allocations)

@@ -275,11 +275,11 @@ class Meta:
                 f"unsupported metadata schema version {version!r}; expected {cls.SCHEMA_VERSION}",
                 hint="re-export the cache with this kvfold version",
             )
-        try:
-            method = data["method"]
-            dtype = data["dtype"]
-        except KeyError as e:
-            raise SerializationError(f"metadata is missing key {e.args[0]!r}") from e
+        missing = [key for key in ("method", "dtype") if key not in data]
+        if missing:
+            raise SerializationError(f"metadata is missing key {missing[0]!r}")
+        method = data["method"]
+        dtype = data["dtype"]
         meta = cls(
             method=str(method),
             dtype=str(dtype),

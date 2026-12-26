@@ -414,6 +414,21 @@ class TestAllocator:
             kind(1000.0).optimize([Cell(shape=(1, 4, 4))], cost, noise)
 
     @pytest.mark.parametrize("kind", ALLOCATORS)
+    def test_attempt_returns_infeasibility_instead_of_raising(
+        self, kind: type[Allocator], cost: CostModel, noise: QuantisationNoise
+    ) -> None:
+        outcome = kind(1000.0).attempt([Cell(shape=(1, 4, 4))], cost, noise)
+        assert isinstance(outcome, AllocatorNoFeasibleError)
+        assert outcome.target_ratio == 1000.0
+
+    @pytest.mark.parametrize("kind", ALLOCATORS)
+    def test_attempt_matches_optimize_when_feasible(
+        self, kind: type[Allocator], cost: CostModel, noise: QuantisationNoise
+    ) -> None:
+        cells = [Cell(shape=(2, 64, 32), spectrum=Spectrum.uniform(64, 32))]
+        assert kind(4.0).attempt(cells, cost, noise) == kind(4.0).optimize(cells, cost, noise)
+
+    @pytest.mark.parametrize("kind", ALLOCATORS)
     @pytest.mark.parametrize("seed", range(6))
     @pytest.mark.parametrize("ratio", [2.0, 3.0, 5.0])
     def test_respects_budget(

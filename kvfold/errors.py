@@ -218,7 +218,7 @@ class UnsupportedMethodError(MethodError):
         self.supported = tuple(supported)
 
 
-class MethodConfigError(MethodError):
+class MethodConfigError(MethodError, ValueError):
     """Method configuration is invalid."""
 
     code: ClassVar[str] = "method_config_error"

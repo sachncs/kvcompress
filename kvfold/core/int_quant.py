@@ -14,6 +14,7 @@ import torch
 
 from kvfold.core.base import Compressor, Family, Payload
 from kvfold.core.quant import IntQuantizer, QuantizedTensor
+from kvfold.errors import MethodConfigError
 
 __all__ = ["Int2", "Int4", "Int8", "IntQuant"]
 
@@ -40,9 +41,15 @@ class IntQuant(Compressor):
     def __post_init__(self) -> None:
         """Reject invalid scale layouts at construction rather than at encode time."""
         if self.per_channel and self.group_size is not None:
-            raise ValueError("per_channel=True and group_size are mutually exclusive")
+            raise MethodConfigError(
+                self.method,
+                "per_channel,group_size",
+                "per_channel=True and group_size are mutually exclusive",
+            )
         if self.group_size is not None and self.group_size <= 0:
-            raise ValueError(f"group_size must be positive; got {self.group_size}")
+            raise MethodConfigError(
+                self.method, "group_size", f"must be positive; got {self.group_size}"
+            )
 
     @property
     def quantizer(self) -> IntQuantizer:

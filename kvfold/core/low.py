@@ -10,6 +10,7 @@ import torch
 
 from kvfold.core.base import Compressor, Family, Payload
 from kvfold.core.svd import Decomposition, Exact
+from kvfold.errors import MethodConfigError
 
 __all__ = ["Low"]
 
@@ -40,9 +41,9 @@ class Low(Compressor):
     def __post_init__(self) -> None:
         """Validate the ratio and rank."""
         if self.ratio <= 1.0:
-            raise ValueError(f"ratio must be > 1.0; got {self.ratio}")
+            raise MethodConfigError(self.method, "ratio", f"must be > 1.0; got {self.ratio}")
         if self.rank is not None and self.rank < 1:
-            raise ValueError(f"rank must be >= 1; got {self.rank}")
+            raise MethodConfigError(self.method, "rank", f"must be >= 1; got {self.rank}")
 
     def rank_for(self, x: torch.Tensor) -> int:
         """Explicit ``rank``, else the largest rank whose bytes fit ``original / ratio``."""

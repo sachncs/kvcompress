@@ -18,7 +18,7 @@ import torch
 
 from kvfold.core.base import Compressor, Family, Payload
 from kvfold.core.quant import QuantizedTensor, ScaleLayout
-from kvfold.errors import DeviceError, DTypeError
+from kvfold.errors import DeviceError, DTypeError, MethodConfigError
 
 __all__ = ["Float8", "Float8Format"]
 
@@ -69,8 +69,16 @@ class Float8(Compressor):
     def __post_init__(self) -> None:
         """Validate the variant and scale layout."""
         if self.per_channel and self.group_size is not None:
-            raise ValueError("per_channel=True and group_size are mutually exclusive")
-        Float8Format(self.variant)
+            raise MethodConfigError(
+                self.method,
+                "per_channel,group_size",
+                "per_channel=True and group_size are mutually exclusive",
+            )
+        variants = [variant.value for variant in Float8Format]
+        if self.variant not in variants:
+            raise MethodConfigError(
+                self.method, "variant", f"must be one of {variants}; got {self.variant!r}"
+            )
 
     @property
     def layout(self) -> ScaleLayout:

@@ -237,10 +237,9 @@ class Compressor(abc.ABC):
         Raises:
             UnsupportedMethodError: if no class is registered under ``method``.
         """
-        try:
-            return Compressor.catalogue[method]
-        except KeyError:
-            raise UnsupportedMethodError(method=method, supported=cls.available()) from None
+        if method not in Compressor.catalogue:
+            raise UnsupportedMethodError(method=method, supported=cls.available())
+        return Compressor.catalogue[method]
 
     @classmethod
     def options(cls, method: str | None = None) -> dict[str, dataclasses.Field[Any]]:
@@ -270,10 +269,7 @@ class Compressor(abc.ABC):
             raise MethodConfigError(
                 method, ",".join(unknown), f"unknown field(s); valid: {sorted(valid)}"
             )
-        try:
-            compressor = target(**options)
-        except (TypeError, ValueError) as error:
-            raise MethodConfigError(method, ",".join(sorted(options)), str(error)) from error
+        compressor = target(**options)
         log.info("created %s compressor with options %s", method, options)
         return compressor
 
