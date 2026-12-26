@@ -7,8 +7,10 @@ import dataclasses
 import pytest
 import torch
 
+import kvfold.adapter as adapter_package
+from kvfold.adapter.base import CompressionStats
 from kvfold.adapter.huggingface import HF
-from kvfold.api import Compression, CompressionStats, TargetMemory
+from kvfold.api import Compression, TargetMemory
 from kvfold.core import Compressor
 
 
@@ -129,10 +131,12 @@ def test_two_model_scoped_adapters_can_coexist() -> None:
         first.disable()
 
 
-def test_enable_requires_target_or_ratio() -> None:
+def test_enable_without_target_uses_compressor_default() -> None:
     model = FakeModel("llama")
-    with pytest.raises(ValueError, match="target_memory"):
-        Compression.enable(model, "jolt")
+    with Compression.enable(model, "jolt") as session:
+        assert session.adapter.compressor.ratio == Compressor.create("jolt").ratio
+    with Compression.enable(model, "int4") as session:
+        assert session.adapter.compressor.method == "int4"
 
 
 def test_models_without_scoped_cache_hook_fail_clearly() -> None:
@@ -176,7 +180,7 @@ def test_target_memory_is_frozen() -> None:
 
 
 def test_enable_rejects_both_target_and_ratio() -> None:
-    with pytest.raises(ValueError, match="Exactly one"):
+    with pytest.raises(ValueError, match="at most one"):
         Compression.enable(FakeModel("llama"), "flash", target_memory=0.5, ratio=2.0)
 
 
@@ -370,3 +374,29 @@ def test_disable_is_idempotent() -> None:
     session.disable()
     session.disable()  # no-op
     assert session.active is False
+
+
+# The adapter package resolves its integrations on first access so importing it
+# does not pull in optional dependencies.
+
+
+@pytest.mark.parametrize("name", sorted(adapter_package.LAZY_EXPORTS))
+def test_lazy_exports_resolve_to_named_classes(name: str) -> None:
+    value = getattr(adapter_package, name)
+    assert isinstance(value, type)
+    assert value.__name__ == name
+
+
+def test_lazy_unknown_attribute_raises() -> None:
+    with pytest.raises(AttributeError, match="no attribute"):
+        adapter_package.__getattr__("NoSuchSymbol")
+
+
+def test_lazy_exports_cached_after_first_lookup() -> None:
+    first = adapter_package.HF
+    assert adapter_package.__dict__["HF"] is first
+    assert adapter_package.HF is first
+
+
+def test_package_exports_lazy_names() -> None:
+    assert set(adapter_package.LAZY_EXPORTS) <= set(adapter_package.__all__)

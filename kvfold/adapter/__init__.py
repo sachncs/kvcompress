@@ -9,7 +9,7 @@ from __future__ import annotations
 import importlib
 from typing import Any
 
-from kvfold.adapter.base import Adapter, AdapterState
+from kvfold.adapter.base import Adapter, AdapterState, CompressionStats
 
 LAZY_EXPORTS: dict[str, str] = {
     "HF": "kvfold.adapter.huggingface",
@@ -30,4 +30,4 @@ def __getattr__(name: str) -> Any:
     return value
 
 
-__all__ = ["Adapter", "AdapterState", *LAZY_EXPORTS]  # noqa: PLE0604
+__all__ = ["Adapter", "AdapterState", "CompressionStats", *LAZY_EXPORTS]  # noqa: PLE0604

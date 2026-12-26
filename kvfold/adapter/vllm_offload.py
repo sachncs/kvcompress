@@ -42,7 +42,7 @@ example):
 
     from vllm import LLM
     from kvfold.adapter.vllm_offload import Offload
-    from kvfold import Compressor
+    from kvfold.core import Compressor
 
     compressor = Compressor.create("flash", ratio=3.0)
     handler = Offload(compressor=compressor)
@@ -86,6 +86,7 @@ class OffloadSupport:
         try:
             return version("vllm")
         except PackageNotFoundError:
+            log.debug("vLLM is not installed")
             return None
 
     @staticmethod
@@ -128,7 +129,8 @@ class OffloadSupport:
         except ImportError:
             log.debug("vLLM offload API is not importable")
             return None
-        return OffloadingHandler
+        handler: type = OffloadingHandler
+        return handler
 
 
 class EvictPool:
@@ -140,6 +142,7 @@ class EvictPool:
     """
 
     def __init__(self) -> None:
+        """Create an empty pool."""
         self.lock = threading.RLock()
         self.payloads: dict[tuple[int, str], Any] = {}
 
@@ -299,7 +302,7 @@ class Offload:
 
         Accepts:
             - ``(num_layers, 2, T, dh)`` tensor (vLLM paged KV)
-            - tuple of two tensors ``(K_block, V_block)``
+            - tuple of two tensors ``(key_block, value_block)``
 
         Returns:
             Mapping ``(layer, kind) -> payload`` for every cell.
@@ -338,6 +341,12 @@ class Offload:
     # ------------------------------------------------------------------
 
     def __getattr__(self, name: str) -> Any:
+        """Forward unknown attributes to the bound vLLM base class.
+
+        Raises:
+            AttributeError: for dunders, when no base class is bound, or when
+                the base class lacks ``name``.
+        """
         if name.startswith("__") and name.endswith("__"):
             raise AttributeError(name)
         base = getattr(self, "base_class", None)
@@ -382,8 +391,8 @@ class Offload:
     def store_block(
         self,
         mgr: Any,
-        K_block: Any,
-        V_block: Any,
+        key_block: Any,
+        value_block: Any,
     ) -> None:
         """Compress a (num_layers, T, dh) K block + matching V block.
 
@@ -391,11 +400,11 @@ class Offload:
         ``(1, T, dh)`` rather than the 2-D ``(T, dh)`` we'd otherwise
         get from per-layer slicing.
         """
-        num_layers = K_block.shape[0]
+        num_layers = key_block.shape[0]
         for layer_idx in range(num_layers):
-            K_layer = K_block[layer_idx].unsqueeze(0)
-            V_layer = V_block[layer_idx].unsqueeze(0)
-            mgr.store(layer_idx, K_layer, V_layer)
+            key_layer = key_block[layer_idx].unsqueeze(0)
+            value_layer = value_block[layer_idx].unsqueeze(0)
+            mgr.store(layer_idx, key_layer, value_layer)
             self.eviction_pool.put(layer_idx, "key", mgr.payload(layer_idx, "key"))
             self.eviction_pool.put(layer_idx, "value", mgr.payload(layer_idx, "value"))
 
@@ -428,10 +437,10 @@ class Offload:
                     v_payload is not None,
                 )
                 continue
-            K, V = self.compressor.restore(k_payload, v_payload)
-            if K.dim() == 3 and K.shape[0] == 1:
-                K = K.squeeze(0)
-            if V.dim() == 3 and V.shape[0] == 1:
-                V = V.squeeze(0)
-            out.append((K, V))
+            key, value = self.compressor.restore(k_payload, v_payload)
+            if key.dim() == 3 and key.shape[0] == 1:
+                key = key.squeeze(0)
+            if value.dim() == 3 and value.shape[0] == 1:
+                value = value.squeeze(0)
+            out.append((key, value))
         return out

@@ -45,7 +45,7 @@ __version__ = "0.3.0"
 
 LAZY_EXPORTS: dict[str, tuple[str, str]] = {
     "Compression": ("kvfold.api", "Compression"),
-    "CompressionStats": ("kvfold.api", "CompressionStats"),
+    "CompressionStats": ("kvfold.adapter.base", "CompressionStats"),
     "TargetMemory": ("kvfold.api", "TargetMemory"),
     "HF": ("kvfold.adapter.huggingface", "HF"),
     "Cache": ("kvfold.store.compress", "Cache"),

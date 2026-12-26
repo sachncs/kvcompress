@@ -14,17 +14,17 @@ from __future__ import annotations
 
 import logging
 import numbers
-import threading
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from types import TracebackType
 from typing import Any
 
 import torch
 
+from kvfold.adapter.base import CompressionStats
 from kvfold.adapter.huggingface import HF
 from kvfold.core import Compressor
 
-__all__ = ["Compression", "CompressionStats", "TargetMemory"]
+__all__ = ["Compression", "TargetMemory"]
 
 log = logging.getLogger(__name__)
 
@@ -55,71 +55,6 @@ class TargetMemory:
     def ratio(self) -> float:
         """Compression ratio implied by the fraction (``1 / fraction``)."""
         return 1.0 / float(self.fraction)
-
-
-@dataclass
-class CompressionStats:
-    """Thread-safe statistics gathered across one compression session.
-
-    Attributes:
-        compress_calls: number of cache compressions.
-        decompress_calls: number of cache reconstructions.
-        bytes_original: uncompressed bytes currently represented by the cache.
-        bytes_compressed: compressed bytes currently stored.
-        bytes_resident: bytes actually resident on the device.
-        lock: guards every counter.
-    """
-
-    compress_calls: int = 0
-    decompress_calls: int = 0
-    bytes_original: int = 0
-    bytes_compressed: int = 0
-    bytes_resident: int = 0
-    lock: threading.RLock = field(
-        default_factory=threading.RLock, init=False, repr=False, compare=False
-    )
-
-    def record_compress(
-        self, *, bytes_original: int, bytes_compressed: int, bytes_resident: int
-    ) -> None:
-        """Atomically record one compression and the current cache totals."""
-        with self.lock:
-            self.compress_calls += 1
-            self.bytes_original = bytes_original
-            self.bytes_compressed = bytes_compressed
-            self.bytes_resident = bytes_resident
-
-    def record_decompress(self) -> None:
-        """Atomically record one reconstruction."""
-        with self.lock:
-            self.decompress_calls += 1
-
-    def snapshot(self) -> dict[str, int | float]:
-        """Return an atomic snapshot of every counter and derived metric."""
-        with self.lock:
-            return {
-                "compress_calls": self.compress_calls,
-                "decompress_calls": self.decompress_calls,
-                "bytes_original": self.bytes_original,
-                "bytes_compressed": self.bytes_compressed,
-                "bytes_resident": self.bytes_resident,
-                "ratio": self.compression_ratio,
-                "memory_saved_bytes": self.memory_saved_bytes,
-            }
-
-    @property
-    def compression_ratio(self) -> float:
-        """Achieved ratio ``bytes_original / bytes_compressed`` (``1.0`` if empty)."""
-        with self.lock:
-            if self.bytes_compressed == 0:
-                return 1.0
-            return self.bytes_original / self.bytes_compressed
-
-    @property
-    def memory_saved_bytes(self) -> int:
-        """Bytes saved versus the raw K/V cache, floored at zero."""
-        with self.lock:
-            return max(0, self.bytes_original - self.bytes_compressed)
 
 
 class Compression:
@@ -164,6 +99,8 @@ class Compression:
                 ``0.25`` for 4x compression. Mutually exclusive with ``ratio``.
             ratio: target compression ratio, e.g. ``3.0``. Mutually exclusive
                 with ``target_memory``. A ratio of ``1.0`` selects ``"pass"``.
+                With neither, the compressor's own default applies. Methods
+                with a fixed rate (such as ``int4``) ignore it with a warning.
             cache_implementation: ``"dynamic"`` or ``"dynamic_full"``.
             device: device for stored tensors; inferred from the model if
                 ``None``.
@@ -173,21 +110,20 @@ class Compression:
             The active session.
 
         Raises:
-            ValueError: if not exactly one of ``target_memory`` and ``ratio``
-                is given, or ``cache_implementation`` is unsupported.
+            ValueError: if both ``target_memory`` and ``ratio`` are given, or
+                ``cache_implementation`` is unsupported.
             UnsupportedMethodError: if ``method`` is not registered.
             MethodConfigError: if an option is unknown or invalid.
         """
-        if target_memory is not None and ratio is None:
-            resolved = TargetMemory(target_memory).ratio
-        elif ratio is not None and target_memory is None:
-            resolved = float(ratio)
-        else:
-            raise ValueError("Exactly one of `target_memory` or `ratio` must be provided.")
-        if resolved == 1.0:
+        if target_memory is not None and ratio is not None:
+            raise ValueError("Pass at most one of `target_memory` and `ratio`.")
+        resolved = TargetMemory(target_memory).ratio if target_memory is not None else ratio
+        if resolved is not None and float(resolved) == 1.0:
             method = "pass"
-        if "ratio" in Compressor.options(method):
-            options["ratio"] = resolved
+        elif resolved is not None and "ratio" in Compressor.options(method):
+            options["ratio"] = float(resolved)
+        elif resolved is not None:
+            log.warning("kvfold: method %r has a fixed rate; ignoring ratio %.2f", method, resolved)
         compressor = Compressor.create(method, **options)
         stats = CompressionStats()
         adapter = HF(
@@ -199,9 +135,9 @@ class Compression:
         )
         adapter.enable()
         log.info(
-            "kvfold: compression session started (method=%s ratio=%.2fx model=%s)",
+            "kvfold: compression session started (method=%s ratio=%s model=%s)",
             method,
-            resolved,
+            "default" if resolved is None else f"{float(resolved):.2f}x",
             type(model).__name__,
         )
         return cls(adapter, stats)
@@ -215,6 +151,15 @@ class Compression:
     def active(self) -> bool:
         """``True`` while compression is enabled on the model."""
         return self.adapter.enabled
+
+    def cache(self) -> Any:
+        """A fresh compressed cache for direct forward passes.
+
+        ``generate()`` uses the compressed cache automatically. A direct
+        ``model(ids, use_cache=True)`` call builds an ordinary cache unless
+        one is passed: use ``model(ids, past_key_values=session.cache())``.
+        """
+        return self.adapter.new_cache()
 
     def disable(self) -> None:
         """Disable compression and restore the model; idempotent."""

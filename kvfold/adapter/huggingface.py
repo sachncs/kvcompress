@@ -17,17 +17,14 @@ import contextlib
 import logging
 import threading
 import weakref
-from typing import TYPE_CHECKING, Any, ClassVar
+from typing import Any, ClassVar
 
 import torch
 
-from kvfold.adapter.base import Adapter, AdapterState
+from kvfold.adapter.base import Adapter, AdapterState, CompressionStats
 from kvfold.core import Compressor
-from kvfold.errors import TransformersCompatibilityError
+from kvfold.errors import KVCompressError, TransformersCompatibilityError
 from kvfold.store.manager import Pool
-
-if TYPE_CHECKING:
-    from kvfold.api import CompressionStats
 
 __all__ = ["HF"]
 
@@ -102,6 +99,7 @@ class HF(Adapter):
         self.cache_implementation_existed = False
         self.original_prepare_cache: Any = None
         self.prepare_cache_wrapper: Any = None
+        self.cache_class: type | None = None
 
     # ------------------------------------------------------------------
     # Class-level helpers
@@ -121,7 +119,7 @@ class HF(Adapter):
         if callable(parameters):
             first = next(iter(parameters()), None)
             if first is not None:
-                return first.device
+                return torch.device(first.device)
         return torch.device("cpu")
 
     @staticmethod
@@ -213,7 +211,8 @@ class HF(Adapter):
             self.cache_implementation_existed = hasattr(config, "cache_implementation")
             self.original_cache_implementation = getattr(config, "cache_implementation", None)
             config.cache_implementation = self.cache_implementation
-        self.install_cache_hook(self.build_cache_class(dynamic_cache_cls))
+        self.cache_class = self.build_cache_class(dynamic_cache_cls)
+        self.install_cache_hook(self.cache_class)
         self.enabled = True
         self.INSTALLED[self.model] = self
 
@@ -256,6 +255,16 @@ class HF(Adapter):
     # ------------------------------------------------------------------
     # Cache hook
     # ------------------------------------------------------------------
+
+    def new_cache(self) -> Any:
+        """Instantiate a fresh compressed cache (clearing the adapter's pool).
+
+        Raises:
+            KVCompressError: if compression is not enabled.
+        """
+        if not self.enabled or self.cache_class is None:
+            raise KVCompressError("compression is not enabled", hint="call enable() first")
+        return self.cache_class(config=getattr(self.model, "config", None))
 
     def install_cache_hook(self, cache_cls: type) -> None:
         """Wrap the model's cache-preparation hook so it builds ``cache_cls``.
@@ -323,6 +332,10 @@ class HF(Adapter):
 
             def __init__(self, *args: Any, **kwargs: Any) -> None:
                 super().__init__(*args, **kwargs)
+                # One pool backs one live cache: a new cache (each generate()
+                # call builds one) must not inherit the previous one's layers.
+                if adapter.manager is not None:
+                    adapter.manager.clear()
                 self.kvfold_lengths: dict[int, int] = {}
                 self.kvfold_cumulative_lengths: dict[int, int] = {}
                 self.kvfold_shapes: dict[int, tuple[int, ...]] = {}
@@ -392,7 +405,8 @@ class HF(Adapter):
                 """
                 layer = self.ensure_layer(layer_idx)
                 if adapter.manager is None:
-                    return super().update(key_states, value_states, layer_idx, cache_kwargs)
+                    keys, values = super().update(key_states, value_states, layer_idx, cache_kwargs)
+                    return keys, values
 
                 previous = self.stored_states(layer_idx)
                 if previous is None:
