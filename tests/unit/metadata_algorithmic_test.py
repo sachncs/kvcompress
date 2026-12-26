@@ -1,170 +1,117 @@
-"""Tests for the cache metadata round-trip."""
+"""Tests for cache metadata records and their serialisation."""
 
 from __future__ import annotations
 
+import dataclasses
+import json
+
 import pytest
+import torch
 
-from kvfold.store.metadata import (
-    LayerMeta,
-    Meta,
-)
+from kvfold.core import Compressor
+from kvfold.errors import SerializationError
+from kvfold.store.metadata import LayerMeta, Meta
 
 
-def test_layer_compression_to_from_dict_roundtrip() -> None:
-    lc = LayerMeta(
-        layer=5,
-        kind="key",
-        m=8,
-        tokens=64,
-        dh=32,
+def cell(layer: int = 0, kind: str = "key", **overrides: object) -> LayerMeta:
+    fields: dict[str, object] = {"layer": layer, "kind": kind, "m": 4, "tokens": 64, "dh": 32}
+    fields.update(overrides)
+    return LayerMeta(**fields)  # type: ignore[arg-type]
+
+
+def test_layer_meta_roundtrip() -> None:
+    lc = cell(
+        5,
         r_token=16,
         r_feature=8,
         bits=4,
-        core_dtype="fp16",
-        seed=42,
+        core_dtype="float16",
         bytes_original=65536,
         bytes_compressed=8192,
-        group_id=0,
-        group_size=1,
+        group_id=2,
+        group_size=3,
     )
-    d = lc.to_dict()
-    lc2 = LayerMeta.from_dict(d)
-    assert lc2.layer == lc.layer
-    assert lc2.kind == lc.kind
-    assert lc2.m == lc.m
-    assert lc2.tokens == lc.tokens
-    assert lc2.dh == lc.dh
-    assert lc2.r_token == lc.r_token
-    assert lc2.r_feature == lc.r_feature
-    assert lc2.bits == lc.bits
-    assert lc2.core_dtype == lc.core_dtype
-    assert lc2.seed == lc.seed
-    assert lc2.bytes_original == lc.bytes_original
-    assert lc2.bytes_compressed == lc.bytes_compressed
-    assert lc2.group_id == lc.group_id
-    assert lc2.group_size == lc.group_size
+    assert LayerMeta.from_dict(lc.to_dict()) == lc
 
 
-def test_layer_compression_shape_property() -> None:
-    lc = LayerMeta(layer=0, kind="key", m=4, tokens=128, dh=64, r_token=8, r_feature=4, bits=0)
-    assert lc.shape == (4, 128, 64)
+def test_layer_meta_is_frozen() -> None:
+    with pytest.raises(dataclasses.FrozenInstanceError):
+        cell().layer = 3  # type: ignore[misc]
 
 
-def test_layer_compression_ratio_property() -> None:
-    lc = LayerMeta(
-        layer=0,
-        kind="key",
-        m=4,
-        tokens=128,
-        dh=64,
-        r_token=8,
-        r_feature=4,
-        bits=0,
-        bytes_original=1000,
-        bytes_compressed=500,
-    )
-    assert lc.compression_ratio == 2.0
-    # No payload → 1.0 (the no-cache pass).
-    lc2 = LayerMeta(
-        layer=0,
-        kind="key",
-        m=4,
-        tokens=128,
-        dh=64,
-        r_token=8,
-        r_feature=4,
-        bits=0,
-        bytes_compressed=0,
-    )
-    assert lc2.compression_ratio == 1.0
+def test_layer_meta_rejects_unknown_keys() -> None:
+    data = cell().to_dict()
+    data["seed"] = 0
+    with pytest.raises(SerializationError, match="unknown LayerMeta keys"):
+        LayerMeta.from_dict(data)
 
 
-def test_compression_metadata_layer_lookup() -> None:
+def test_layer_meta_rejects_missing_keys() -> None:
+    data = cell().to_dict()
+    del data["dh"]
+    with pytest.raises(SerializationError, match="missing LayerMeta keys"):
+        LayerMeta.from_dict(data)
+
+
+def test_layer_meta_shape_and_ratio() -> None:
+    assert cell(tokens=128, dh=64).shape == (4, 128, 64)
+    assert cell(bytes_original=1000, bytes_compressed=500).compression_ratio == 2.0
+    assert cell().compression_ratio == 1.0
+
+
+def test_layer_meta_from_payload_jolt() -> None:
+    compressor = Compressor.create("jolt", ratio=3.0)
+    kp, _ = compressor.compress(torch.randn(2, 16, 8), torch.randn(2, 16, 8))
+    meta = LayerMeta.from_payload(1, "key", kp, group_id=1, group_size=2)
+    assert meta.shape == (2, 16, 8)
+    assert meta.r_token == kp.metadata["r_token"]
+    assert meta.bits == kp.metadata["bits"]
+    assert meta.core_dtype == kp.metadata["core_dtype"]
+    assert meta.bytes_compressed == kp.bytes_compressed
+    assert meta.bytes_original == kp.bytes_original
+    assert (meta.group_id, meta.group_size) == (1, 2)
+
+
+def test_layer_meta_from_payload_without_ranks() -> None:
+    kp, _ = Compressor.create("fp16").compress(torch.randn(2, 4, 8), torch.randn(2, 4, 8))
+    meta = LayerMeta.from_payload(0, "key", kp)
+    assert (meta.r_token, meta.r_feature, meta.bits, meta.core_dtype) == (0, 0, 0, None)
+
+
+def test_meta_layer_lookup() -> None:
     meta = Meta(method="jolt", dtype="float16")
-    meta.add_layer(
-        LayerMeta(layer=0, kind="key", m=4, tokens=64, dh=32, r_token=8, r_feature=4, bits=0)
-    )
-    meta.add_layer(
-        LayerMeta(layer=0, kind="value", m=4, tokens=64, dh=32, r_token=8, r_feature=4, bits=0)
-    )
-    meta.add_layer(
-        LayerMeta(layer=1, kind="key", m=4, tokens=64, dh=32, r_token=8, r_feature=4, bits=0)
-    )
+    meta.add_layer(cell(0, "key"))
+    meta.add_layer(cell(0, "value"))
+    meta.add_layer(cell(1, "key"))
     assert meta.layer(0).kind == "key"
-    assert meta.layer(0).m == 4
     assert meta.layer(1).kind == "key"
     with pytest.raises(KeyError, match="no metadata for layer 99"):
         meta.layer(99)
 
 
-def test_compression_metadata_add_layer_replaces() -> None:
-    """Adding a layer entry with the same (layer, kind) replaces."""
+def test_meta_add_layer_replaces() -> None:
     meta = Meta(method="jolt", dtype="float16")
-    a = LayerMeta(
-        layer=0,
-        kind="key",
-        m=4,
-        tokens=64,
-        dh=32,
-        r_token=4,
-        r_feature=4,
-        bits=0,
-        bytes_compressed=100,
-    )
-    b = LayerMeta(
-        layer=0,
-        kind="key",
-        m=4,
-        tokens=64,
-        dh=32,
-        r_token=4,
-        r_feature=4,
-        bits=0,
-        bytes_compressed=200,
-    )
-    meta.add_layer(a)
-    meta.add_layer(b)
-    # Only one entry for (layer=0, kind=key), with the second's bytes.
+    meta.add_layer(cell(bytes_compressed=100))
+    meta.add_layer(cell(bytes_compressed=200))
     assert len(meta.layers) == 1
     assert meta.layer(0).bytes_compressed == 200
 
 
-def test_compression_metadata_bytes_aggregates() -> None:
+def test_meta_constructor_builds_index() -> None:
+    meta = Meta(method="jolt", dtype="float16", layers=[cell(0, "key"), cell(0, "value")])
+    assert meta.index == {(0, "key"): 0, (0, "value"): 1}
+
+
+def test_meta_bytes_aggregates() -> None:
     meta = Meta(method="jolt", dtype="float16")
-    meta.add_layer(
-        LayerMeta(
-            layer=0,
-            kind="key",
-            m=4,
-            tokens=64,
-            dh=32,
-            r_token=8,
-            r_feature=4,
-            bits=0,
-            bytes_original=1000,
-            bytes_compressed=300,
-        )
-    )
-    meta.add_layer(
-        LayerMeta(
-            layer=0,
-            kind="value",
-            m=4,
-            tokens=64,
-            dh=32,
-            r_token=8,
-            r_feature=4,
-            bits=0,
-            bytes_original=1000,
-            bytes_compressed=500,
-        )
-    )
+    meta.add_layer(cell(0, "key", bytes_original=1000, bytes_compressed=300))
+    meta.add_layer(cell(0, "value", bytes_original=1000, bytes_compressed=500))
     assert meta.bytes_original() == 2000
     assert meta.bytes_compressed() == 800
     assert meta.compression_ratio() == 2.5
 
 
-def test_compression_metadata_to_from_dict_roundtrip() -> None:
+def test_meta_roundtrip_through_json() -> None:
     meta = Meta(
         method="flash",
         dtype="bfloat16",
@@ -172,43 +119,50 @@ def test_compression_metadata_to_from_dict_roundtrip() -> None:
         bits_allowed=(0, 2, 4, 8),
         extras={"calibration": "default"},
     )
-    meta.add_layer(
-        LayerMeta(
-            layer=3,
-            kind="key",
-            m=8,
-            tokens=256,
-            dh=64,
-            r_token=16,
-            r_feature=8,
-            bits=4,
-            core_dtype="fp16",
-            seed=7,
-            bytes_original=4096,
-            bytes_compressed=1024,
-        )
-    )
-    d = meta.to_dict()
-    meta2 = Meta.from_dict(d)
-    assert meta2.method == meta.method
-    assert meta2.dtype == meta.dtype
-    assert meta2.layer_groups == meta.layer_groups
-    assert meta2.bits_allowed == meta.bits_allowed
-    assert meta2.extras == meta.extras
-    assert len(meta2.layers) == 1
-    assert meta2.layer(3).r_token == 16
-    assert meta2.layer(3).bits == 4
+    meta.add_layer(cell(3, r_token=16, r_feature=8, bits=4, core_dtype="float16"))
+    data = json.loads(json.dumps(meta.to_dict()))
+    assert data["schema_version"] == 2
+    restored = Meta.from_dict(data)
+    assert restored == meta
+    assert restored.index == meta.index
 
 
-def test_compression_metadata_empty_layer() -> None:
+@pytest.mark.parametrize("version", [None, 1, 3, "2"])
+def test_meta_rejects_other_schema_versions(version: object) -> None:
+    data = Meta(method="jolt", dtype="float16").to_dict()
+    if version is None:
+        del data["schema_version"]
+    else:
+        data["schema_version"] = version
+    with pytest.raises(SerializationError, match="schema version"):
+        Meta.from_dict(data)
+
+
+def test_meta_rejects_missing_method() -> None:
+    data = Meta(method="jolt", dtype="float16").to_dict()
+    del data["method"]
+    with pytest.raises(SerializationError, match="method"):
+        Meta.from_dict(data)
+
+
+def test_meta_rejects_malformed_layer() -> None:
+    data = Meta(method="jolt", dtype="float16", layers=[cell()]).to_dict()
+    data["layers"][0]["bogus"] = 1
+    with pytest.raises(SerializationError):
+        Meta.from_dict(data)
+
+
+def test_meta_drop_and_clear() -> None:
+    meta = Meta(method="jolt", dtype="float16", layers=[cell(0), cell(1)])
+    meta.drop_layer(0)
+    assert meta.index == {(1, "key"): 0}
+    meta.clear()
+    assert meta.layers == []
+    assert meta.index == {}
+
+
+def test_meta_empty_defaults() -> None:
     meta = Meta(method="jolt", dtype="float16")
     assert meta.layers == []
-    assert meta.bytes_original() == 0
-    assert meta.bytes_compressed() == 0
     assert meta.compression_ratio() == 1.0
-
-
-def test_compression_metadata_default_bits_allowed() -> None:
-    """Default ``bits_allowed`` is the paper's grid ``(0, 2, 4, 8)``."""
-    meta = Meta(method="jolt", dtype="float16")
     assert meta.bits_allowed == (0, 2, 4, 8)

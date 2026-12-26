@@ -1,51 +1,12 @@
-"""Tests for runtime helpers (memory pool, profiler)."""
+"""Tests for the runtime profiler and lazy package exports."""
 
 from __future__ import annotations
 
-import torch
+import pytest
 
-from kvfold.runtime.pool import Pool
-from kvfold.runtime.profile import Profile
-
-
-def test_memory_pool_acquire() -> None:
-    pool = Pool()
-    t = pool.acquire((4, 8), dtype=torch.float32)
-    assert t.shape == (4, 8)
-    assert t.dtype == torch.float32
-
-
-def test_memory_pool_reuse() -> None:
-    pool = Pool()
-    t1 = pool.acquire((4, 8), dtype=torch.float32)
-    pool.release(t1)
-    t2 = pool.acquire((4, 8), dtype=torch.float32)
-    # Should reuse the same tensor object.
-    assert t1 is t2
-
-
-def test_memory_pool_separates_keys() -> None:
-    pool = Pool()
-    t1 = pool.acquire((4, 8), dtype=torch.float32)
-    t2 = pool.acquire((4, 4), dtype=torch.float32)
-    assert t1.shape != t2.shape
-
-
-def test_memory_pool_caps_per_key() -> None:
-    pool = Pool(max_per_key=2)
-    ts = [pool.acquire((4,)) for _ in range(5)]
-    for t in ts:
-        pool.release(t)
-    s = pool.stats()
-    assert s["total_buffers"] == 2
-
-
-def test_memory_pool_clear() -> None:
-    pool = Pool()
-    t = pool.acquire((4,))
-    pool.release(t)
-    pool.clear()
-    assert pool.stats()["total_buffers"] == 0
+import kvfold.runtime
+from kvfold.runtime.profile import CallRecord, Profile
+from kvfold.runtime.seed import Seed
 
 
 def test_profiler_records() -> None:
@@ -53,7 +14,6 @@ def test_profiler_records() -> None:
     with p.record("compress", bytes_in=100):
         pass
     s = p.summary()
-    assert "compress" in s
     assert s["compress"]["count"] == 1
     assert s["compress"]["bytes_in"] == 100
 
@@ -61,19 +21,27 @@ def test_profiler_records() -> None:
 def test_profiler_aggregate() -> None:
     p = Profile()
     for _ in range(3):
-        with p.record("op", bytes_in=10):
+        with p.record("op", bytes_in=10, bytes_out=2):
             pass
     s = p.summary()
     assert s["op"]["count"] == 3
     assert s["op"]["bytes_in"] == 30
+    assert s["op"]["bytes_out"] == 6
+    assert s["op"]["mean_ms"] == pytest.approx(s["op"]["total_ms"] / 3)
+
+
+def test_profiler_records_failed_calls() -> None:
+    p = Profile()
+    with pytest.raises(RuntimeError), p.record("boom"):
+        raise RuntimeError("fail")
+    assert [r.name for r in p.records] == ["boom"]
 
 
 def test_profiler_disabled() -> None:
-    p = Profile()
-    p.enabled = False
+    p = Profile(enabled=False)
     with p.record("op"):
         pass
-    assert len(p.records) == 0
+    assert p.records == []
 
 
 def test_profiler_reset() -> None:
@@ -81,4 +49,16 @@ def test_profiler_reset() -> None:
     with p.record("op"):
         pass
     p.reset()
-    assert len(p.records) == 0
+    assert p.records == []
+
+
+def test_call_record_to_dict() -> None:
+    record = CallRecord("x", 1.5, 3, 4)
+    assert record.to_dict() == {"name": "x", "duration_ms": 1.5, "bytes_in": 3, "bytes_out": 4}
+
+
+def test_runtime_lazy_exports() -> None:
+    assert kvfold.runtime.Profile is Profile
+    assert kvfold.runtime.Seed is Seed
+    with pytest.raises(AttributeError):
+        kvfold.runtime.Pool  # noqa: B018

@@ -9,9 +9,9 @@ Three objects cooperate:
 * :class:`~kvfold.store.compress.Cache` — the low-level
   layer-indexed store. Holds the actual tensors and exposes
   :meth:`~Cache.store` / :meth:`~Cache.retrieve`.
-* :class:`~kvfold.store.manager.Pool` — a thin facade that adds
-  bookkeeping (which layers are live, what the manager has seen) on top
-  of the layer-indexed cache. This is the object the HF adapter holds.
+* :class:`~kvfold.store.manager.Pool` — a thin facade that tracks which
+  layers are live on top of any :class:`~kvfold.store.ports.CacheBackend`.
+  This is the object the HF adapter holds.
 * :class:`~kvfold.store.metadata.Meta` and
   :class:`~kvfold.store.metadata.LayerMeta` — serializable
   dataclasses that record the per-layer allocation decisions so a cache

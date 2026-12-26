@@ -1,34 +1,33 @@
-"""Compression profiler — instrument compress / decompress calls.
+"""Lightweight call profiler for compress / decompress paths.
 
-A tiny per-call recorder that captures timing and size statistics. Useful
-for the benchmark suite and for inspecting a real generation's KV cache
-behaviour.
-
-The profiler is *passive*: it doesn't change the algorithm's runtime
-behaviour beyond the per-call wall-clock measurement. Disabling it via
-the private ``enabled`` flag removes the cost entirely.
+:class:`Profile` records wall-clock time and optional byte counts for named
+blocks. It is passive: setting :attr:`Profile.enabled` to ``False`` removes
+all measurement cost.
 """
 
 from __future__ import annotations
 
 import logging
 import time
+from collections.abc import Iterator
 from contextlib import contextmanager
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field
 from typing import Any
+
+__all__ = ["CallRecord", "Profile"]
 
 log = logging.getLogger(__name__)
 
 
-@dataclass
+@dataclass(frozen=True, slots=True)
 class CallRecord:
     """One profiled call.
 
     Attributes:
-        name: human-readable label.
-        duration_ms: wall time of the call.
-        bytes_in: optional logical-input size.
-        bytes_out: optional logical-output size.
+        name: Call-site label.
+        duration_ms: Wall time of the call in milliseconds.
+        bytes_in: Logical input size in bytes.
+        bytes_out: Logical output size in bytes.
     """
 
     name: str
@@ -37,81 +36,75 @@ class CallRecord:
     bytes_out: int = 0
 
     def to_dict(self) -> dict[str, Any]:
-        """Serialise the record (used by ``summary()`` and JSON output)."""
-        return {
-            "name": self.name,
-            "duration_ms": self.duration_ms,
-            "bytes_in": self.bytes_in,
-            "bytes_out": self.bytes_out,
-        }
+        """Return the record as a JSON-friendly dict."""
+        return asdict(self)
 
 
-@dataclass
+@dataclass(slots=True)
 class Profile:
     """Records timings of named calls.
 
-    Use as a context manager::
+    Example::
 
         prof = Profile()
-        with prof.record("compress_one"):
+        with prof.record("compress"):
             ...
         prof.summary()
+
+    Attributes:
+        records: Recorded calls in completion order.
+        enabled: When ``False``, :meth:`record` measures nothing.
     """
 
     records: list[CallRecord] = field(default_factory=list)
     enabled: bool = True
 
     @contextmanager
-    def record(self, name: str, *, bytes_in: int = 0, bytes_out: int = 0):
-        """Context manager that times the wrapped block.
+    def record(self, name: str, *, bytes_in: int = 0, bytes_out: int = 0) -> Iterator[None]:
+        """Time the wrapped block and append a :class:`CallRecord`.
+
+        The record is appended even when the block raises, so failed calls
+        appear in the summary.
 
         Args:
-            name: human-readable label for this call site.
-            bytes_in: optional logical-input size attached to the record.
-            bytes_out: optional logical-output size attached to the record.
+            name: Call-site label.
+            bytes_in: Logical input size attached to the record.
+            bytes_out: Logical output size attached to the record.
 
-        The ``finally`` block always appends the record (even on
-        exceptions) so failed calls show up in the summary too.
+        Yields:
+            Nothing; the block runs inside the timer.
         """
         if not self.enabled:
             yield
             return
-        t0 = time.perf_counter()
+        start = time.perf_counter()
         try:
             yield
         finally:
-            elapsed_ms = (time.perf_counter() - t0) * 1000
-            self.records.append(
-                CallRecord(
-                    name=name,
-                    duration_ms=elapsed_ms,
-                    bytes_in=bytes_in,
-                    bytes_out=bytes_out,
-                )
-            )
+            elapsed_ms = (time.perf_counter() - start) * 1000
+            self.records.append(CallRecord(name, elapsed_ms, bytes_in, bytes_out))
+            log.debug("profiled %s in %.3f ms", name, elapsed_ms)
 
     def summary(self) -> dict[str, dict[str, Any]]:
-        """Aggregate records by ``name``.
+        """Aggregate records by name.
 
-        For each name: ``count``, ``total_ms``, ``mean_ms``, ``bytes_in``,
-        ``bytes_out``.
+        Returns:
+            Mapping from name to ``count``, ``total_ms``, ``mean_ms``,
+            ``bytes_in`` and ``bytes_out``.
         """
         out: dict[str, dict[str, Any]] = {}
-        for r in self.records:
+        for rec in self.records:
             agg = out.setdefault(
-                r.name, {"count": 0, "total_ms": 0.0, "bytes_in": 0, "bytes_out": 0}
+                rec.name, {"count": 0, "total_ms": 0.0, "bytes_in": 0, "bytes_out": 0}
             )
             agg["count"] += 1
-            agg["total_ms"] += r.duration_ms
-            agg["bytes_in"] += r.bytes_in
-            agg["bytes_out"] += r.bytes_out
-        for _name, agg in out.items():
+            agg["total_ms"] += rec.duration_ms
+            agg["bytes_in"] += rec.bytes_in
+            agg["bytes_out"] += rec.bytes_out
+        for agg in out.values():
             agg["mean_ms"] = agg["total_ms"] / agg["count"]
         return out
 
     def reset(self) -> None:
-        """Drop every recorded call. Useful between test cases."""
+        """Drop every recorded call."""
         self.records.clear()
-
-
-__all__ = ["Profile"]

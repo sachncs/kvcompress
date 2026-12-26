@@ -1,40 +1,36 @@
-"""Runtime helpers — scheduling, memory pools, profiling.
+"""Runtime helpers: profiling and reproducible randomness.
 
 Imports are lazy so optional runtime helpers do not become hard dependencies
 of the core package.
 
-* :mod:`.memory` defines :class:`~kvfold.runtime.memory.Pool`,
-  a small object pool that reuses contiguous tensors across compress /
-  decompress calls to reduce allocator pressure during long-context
-  generation.
-* :mod:`.profiler` defines :class:`~kvfold.runtime.profiler.Profile`,
-  a context-manager-style timer used by the benchmark suite.
+* :class:`~kvfold.runtime.profile.Profile` times named calls for the
+  benchmark suite.
+* :class:`~kvfold.runtime.seed.Seed` pins torch RNG state and hands out
+  seeded generators.
 """
 
 from __future__ import annotations
 
+import importlib
 from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
-    from kvfold.runtime.pool import Pool  # noqa: F401
-    from kvfold.runtime.profile import Profile  # noqa: F401
+    from kvfold.runtime.profile import Profile
+    from kvfold.runtime.seed import Seed
 
 LAZY_EXPORTS = {
-    "Pool": ("kvfold.runtime.pool", "Pool"),
     "Profile": ("kvfold.runtime.profile", "Profile"),
+    "Seed": ("kvfold.runtime.seed", "Seed"),
 }
+
+__all__ = ["Profile", "Seed"]
 
 
 def __getattr__(name: str) -> Any:
-    if name in LAZY_EXPORTS:
-        import importlib
-
-        mod_name, attr = LAZY_EXPORTS[name]
-        module = importlib.import_module(mod_name)
-        value = getattr(module, attr)
-        globals()[name] = value
-        return value
-    raise AttributeError(f"module 'kvfold.runtime' has no attribute {name!r}")
-
-
-__all__ = list(LAZY_EXPORTS)
+    """Import a public runtime class on first access."""
+    if name not in LAZY_EXPORTS:
+        raise AttributeError(f"module 'kvfold.runtime' has no attribute {name!r}")
+    module_name, attr = LAZY_EXPORTS[name]
+    value = getattr(importlib.import_module(module_name), attr)
+    globals()[name] = value
+    return value
