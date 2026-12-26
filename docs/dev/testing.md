@@ -89,12 +89,22 @@ mutant.
 uv run --frozen --with mutmut mutmut run
 ```
 
-Last measured scores, before the 0.3.0 switch to equal-weight allocation:
-`budget` 89.9% (up from 83.7%) and `quant` 94.5% (up from 92.0%); `jl` 79.3%,
-`residual` 89.5% and `tucker` 82.1% were not re-run. The remaining
-`budget`/`quant` survivors are equivalent mutants: log text, `strict=` on
-equal-length `zip`, dtype choices with the same numeric result, and the
-unused 8-bit packing branch.
+Scores measured on 0.3.0 (equal-weight allocation, instance-owned caches),
+1680 mutants against `tests/unit/core`:
+
+| Module | Mutants | Survived | Score |
+|---|---:|---:|---:|
+| `budget` | 696 | 75 | 89.2% |
+| `quant` | 426 | 25 | 94.1% |
+| `residual` | 131 | 16 | 87.8% |
+| `tucker` | 214 | 34 | 84.1% |
+| `jl` | 213 | 41 | 80.8% |
+| **total** | 1680 | 191 | 88.6% |
+
+Most survivors are equivalent mutants: log text, `strict=` on equal-length
+`zip`, dtype choices with the same numeric result, lock and LRU bookkeeping
+that only changes timing, and the unused 8-bit packing branch. List them with
+`mutmut results` and inspect one with `mutmut show <name>`.
 
 ## Fixtures
 
