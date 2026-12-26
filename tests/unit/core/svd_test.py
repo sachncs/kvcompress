@@ -74,12 +74,26 @@ class TestContract:
         assert bool((decomposition.s[:-1] >= decomposition.s[1:]).all())
 
     @pytest.mark.parametrize("decomposer", DECOMPOSERS, ids=IDS)
-    @pytest.mark.parametrize("dtype", [torch.float16, torch.bfloat16, torch.float64])
-    def test_output_dtype_matches_input(
-        self, decomposer: Decomposer, matrix: torch.Tensor, dtype: torch.dtype
+    @pytest.mark.parametrize(
+        ("dtype", "expected"),
+        [
+            (torch.float16, torch.float32),
+            (torch.bfloat16, torch.float32),
+            (torch.float32, torch.float32),
+            (torch.float64, torch.float64),
+        ],
+    )
+    def test_half_precision_factors_come_back_in_float32(
+        self,
+        decomposer: Decomposer,
+        matrix: torch.Tensor,
+        dtype: torch.dtype,
+        expected: torch.dtype,
     ) -> None:
+        # Singular values of a float16 tensor can exceed float16's range.
         decomposition = decomposer.decompose(matrix.to(dtype), rank=4)
-        assert {decomposition.u.dtype, decomposition.s.dtype, decomposition.vh.dtype} == {dtype}
+        factors = (decomposition.u, decomposition.s, decomposition.vh)
+        assert {factor.dtype for factor in factors} == {expected}
 
     @pytest.mark.parametrize("decomposer", DECOMPOSERS, ids=IDS)
     def test_low_rank_input_is_recovered(

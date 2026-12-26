@@ -78,6 +78,16 @@ algorithm. Results produced by JoLT or Flash with 0.2 are not meaningful (see
   chunk into the (compressed) cache and scores the rest against it.
 - **Hugging Face cache reuse.** A second `generate()` call inherited the
   previous call's compressed layers and crashed; each cache now starts empty.
+- **Float16 overflow.** SVD factors were cast back to the input dtype before
+  the core was formed, so a float16 cell whose norm per head exceeded 65504
+  produced an `inf` core and NaN output (JoLT) or `inf` singular values
+  (`Low`). Factors now stay float32 until storage.
+- **Grouped residuals.** The Gaussian fallback calibration used 128-wide rows,
+  so `group_size` values that divide the head dimension but not 128 crashed.
+- **Closed-loop exactness.** The raw noise curve is measured after casting
+  back to the input dtype, which makes the residual-only prediction exact in
+  bfloat16 too (it was 4% low). The pilot point now sits on the truncation
+  axis that the interpolation uses.
 - **MPS.** JoLT no longer uses float64 (unsupported on MPS) and builds
   rank-`(0, 0)` zeros on the input's device.
 - Consistent `CacheMissingLayerError` for missing layers; versioned metadata;

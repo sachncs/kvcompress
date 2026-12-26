@@ -213,6 +213,14 @@ class TestFloat8:
 
 
 class TestLow:
+    def test_float16_singular_values_do_not_overflow(self) -> None:
+        # The top singular value is 300 · sqrt(4096 · 16) ≈ 77000 > float16 max.
+        x = torch.full((1, 4096, 16), 300.0, dtype=torch.float16)
+        key, value = Low(rank=1).compress(x, x)
+        restored, _ = Low(rank=1).restore(key, value)
+        assert torch.isfinite(restored).all()
+        assert torch.allclose(restored.float(), x.float(), rtol=1e-2)
+
     def test_error_decreases_with_rank(
         self,
         kv: tuple[torch.Tensor, torch.Tensor],

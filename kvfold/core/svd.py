@@ -69,6 +69,10 @@ class Decomposer(ABC):
     def decompose(self, a: torch.Tensor, rank: int) -> Decomposition:
         """Return the rank-``rank`` truncation of ``a`` (rank clamped to ``[1, min(a.shape)]``).
 
+        Factors come back in float32 (float64 for float64 input) on ``a``'s
+        device. Half-precision inputs are not cast back: singular values of a
+        float16 tensor can exceed its range, so callers cast at storage.
+
         Raises:
             ShapeError: if ``a`` is not a matrix.
         """
@@ -89,9 +93,9 @@ class Decomposer(ABC):
             tail,
         )
         return Decomposition(
-            u=u.to(device=a.device, dtype=a.dtype).contiguous(),
-            s=s.to(device=a.device, dtype=a.dtype).contiguous(),
-            vh=vh.to(device=a.device, dtype=a.dtype).contiguous(),
+            u=u.to(device=a.device).contiguous(),
+            s=s.to(device=a.device).contiguous(),
+            vh=vh.to(device=a.device).contiguous(),
             tail_mass=tail,
         )
 

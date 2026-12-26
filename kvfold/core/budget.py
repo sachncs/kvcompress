@@ -135,7 +135,9 @@ class QuantisationNoise:
     relative_mse: dict[int, float]
     raw_mse: dict[int, float] | None = None
     pilot: float = 0.0
-    memo: ClassVar[dict[tuple[tuple[int, ...], bool, bool, int | None], QuantisationNoise]] = {}
+    memo: ClassVar[
+        dict[tuple[tuple[int, ...], bool, bool, int | None, int], QuantisationNoise]
+    ] = {}
 
     @classmethod
     def calibrate(
@@ -145,14 +147,27 @@ class QuantisationNoise:
         symmetric: bool = True,
         per_channel: bool = True,
         group_size: int | None = None,
+        features: int = 128,
     ) -> QuantisationNoise:
-        """Measure ``ε²(b)`` by quantising a fixed Gaussian sample (memoised)."""
-        key = (tuple(sorted(set(bits))), symmetric, per_channel, group_size)
+        """Measure ``ε²(b)`` by quantising a fixed Gaussian sample (memoised).
+
+        Args:
+            bits: residual widths to calibrate.
+            symmetric: quantiser symmetry.
+            per_channel: per-channel scales.
+            group_size: per-row group size when not per-channel; must divide
+                ``features``.
+            features: sample width, i.e. the head dimension being coded.
+
+        Returns:
+            The calibrated noise model.
+        """
+        key = (tuple(sorted(set(bits))), symmetric, per_channel, group_size, features)
         cached = cls.memo.get(key)
         if cached is not None:
             return cached
         generator = torch.Generator().manual_seed(0)
-        sample = torch.randn(4096, 128, generator=generator)
+        sample = torch.randn(4096, features, generator=generator)
         energy = float((sample * sample).sum())
         relative_mse = {0: 1.0}
         for width in key[0]:

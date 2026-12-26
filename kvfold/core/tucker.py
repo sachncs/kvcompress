@@ -126,6 +126,10 @@ class PartialTucker:
         if x.dim() != 3:
             raise ShapeError(f"x must be 3-D, got {tuple(x.shape)}")
         heads, tokens, features = (int(size) for size in x.shape)
+        # Half precision would overflow the core (its leading entry is about
+        # ‖X‖ per head); factors stay float32 until the caller stores them.
+        if x.dtype not in (torch.float32, torch.float64):
+            x = x.float()
         rank_feature = self.limit(r_feature, features, heads * tokens)
         rank_token = self.limit(r_token, tokens, heads * rank_feature)
 

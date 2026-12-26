@@ -8,7 +8,7 @@ import pytest
 import torch
 
 from kvfold.core import Bisect, Flash, Greedy, Jolt, Pick
-from kvfold.core.budget import RankGrid
+from kvfold.core.budget import RankGrid, Spectrum
 from kvfold.core.svd import Exact, Randomized
 from kvfold.errors import AllocatorNoFeasibleError
 
@@ -231,13 +231,40 @@ class TestJolt:
         self, kv: tuple[torch.Tensor, torch.Tensor]
     ) -> None:
         jolt = Jolt(bits=(0, 4))
-        noise = jolt.calibrate(kv[0], "key")
+        spectrum = Spectrum.from_tensor(kv[0])
+        noise = jolt.calibrate(kv[0], "key", spectrum)
         codec = jolt.codec(4, "key")
         restored = codec.decode(codec.encode(kv[0]), (4, 96, 32))
         expected = float((kv[0] - restored).double().square().sum() / kv[0].double().square().sum())
         assert noise.raw_mse is not None
         assert noise.raw_mse[4] == pytest.approx(expected, rel=1e-6)
-        assert 0.0 <= noise.pilot <= 1.0
+        # The pilot sits on the spectrum's truncation axis at ranks (T/8, dh/2).
+        at = spectrum.truncation_error(torch.tensor([96 // 8]), torch.tensor([32 // 2]))
+        assert noise.pilot == pytest.approx(float(at[0]))
+
+    @pytest.mark.parametrize("dtype", [torch.float16, torch.bfloat16])
+    def test_residual_only_prediction_is_exact_in_half_precision(self, dtype: torch.dtype) -> None:
+        x = torch.randn(4, 64, 32, generator=torch.Generator().manual_seed(1)).to(dtype)
+        jolt = Jolt(bits=(0, 8))
+        payload = jolt.encode_pick(x, "key", Pick(0, 0, 8, 0, 0.0))
+        noise = jolt.calibrate(x, "key", Spectrum.from_tensor(x))
+        assert noise.raw_mse is not None
+        assert noise.raw_mse[8] == pytest.approx(Jolt.relative_error(x, payload), rel=1e-6)
+
+    def test_float16_with_large_norm_does_not_overflow(self) -> None:
+        # Leading core entry is ~ ‖X‖ per head = 300 · sqrt(4096 · 16) ≈ 77000 > fp16 max.
+        x = torch.full((1, 4096, 16), 300.0, dtype=torch.float16)
+        x += torch.randn(x.shape, generator=torch.Generator().manual_seed(0)).half()
+        for ratio in (3.0, 12.0):
+            key, value = Jolt(ratio=ratio).compress(x, x)
+            restored, _ = Jolt(ratio=ratio).restore(key, value)
+            assert torch.isfinite(restored).all()
+            assert Jolt.relative_error(x, key) < 1e-2
+
+    def test_grouped_quantiser_on_head_dim_not_dividing_128(self) -> None:
+        x = torch.randn(2, 32, 80, generator=torch.Generator().manual_seed(0))
+        key, _ = Jolt(ratio=3.0, per_channel=False, group_size=40).compress(x, x)
+        assert key.metadata["residual_group_size"] == 40
 
     def test_codec_settings(self) -> None:
         codec = Jolt(seed=3, distribution="rademacher", symmetric=False).codec(4, "value")

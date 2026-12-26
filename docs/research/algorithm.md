@@ -133,7 +133,7 @@ torch.manual_seed(0)
 x = torch.randn(4, 64, 32)
 jolt = Jolt(ratio=3.0)
 cells = jolt.cells({"key": x})
-plan = jolt.allocator.optimize(cells, jolt.cost_model(x), jolt.noise())
+plan = jolt.allocator.optimize(cells, jolt.cost_model(x), jolt.noise(x.shape[-1]))
 pick = plan.allocations[0]
 payload = jolt.encode_pick(x, "key", pick)
 assert payload.bytes_compressed == pick.cost_bytes
@@ -165,12 +165,15 @@ singular vectors of the token and feature unfoldings, `tail_T(r)` and
 The residual's noise depends on what is being quantised, so `Jolt.calibrate`
 measures it with the real codec on each cell:
 
-- **raw** noise: code `X` itself at each width; exact for rank `(0, 0)`
-  (truncation fraction `t = 1`);
+- **raw** noise: code `X` itself at each width and cast the decoded tensor
+  back to `X`'s dtype, exactly as a rank `(0, 0)` payload decodes. This
+  makes it exact for that candidate (truncation fraction `t = 1`) in every
+  input precision.
 - **residual** noise: code the residual of a pilot truncation at
-  `(T/8, dh/2)`, whose truncation fraction is the pilot's measured tail mass.
-  Real residuals are spikier than Gaussian data, so a Gaussian calibration
-  would underestimate this noise.
+  `(T/8, dh/2)`. The pilot's fraction is `t(rT, rd)` at the pilot's ranks,
+  on the same axis the interpolation below uses. Real residuals are spikier
+  than Gaussian data, so a Gaussian calibration would underestimate this
+  noise.
 
 `QuantisationNoise.of` interpolates `log ε²(b)` linearly in `t` between the
 pilot fraction (residual curve) and `t = 1` (raw curve); below the pilot the
@@ -209,9 +212,12 @@ cells. Nothing shares bytes across layers.
 
 `Jolt.encode_pick`:
 
-1. factorises at the picked ranks;
+1. factorises at the picked ranks in float32, whatever the input dtype. The
+   core's leading entry is about `‖X‖` per head, which can exceed float16's
+   range;
 2. divides the core by `core_scale = max |G|` (float32) and casts core and
-   bases to `dtype` (float16 by default), so half precision cannot overflow;
+   bases to `dtype` (float16 by default), so the stored factors cannot
+   overflow;
 3. reconstructs `X_hat` from the **stored** (cast) factors (`Jolt.expand`)
    and codes `R = X - X_hat` with the cell's codec, so the residual corrects
    the cast error too.

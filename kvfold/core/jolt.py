@@ -124,13 +124,14 @@ class Jolt(Compressor):
             group_size=self.group_size,
         )
 
-    def noise(self) -> QuantisationNoise:
-        """Gaussian-calibrated noise, used for cells without measurements."""
+    def noise(self, features: int) -> QuantisationNoise:
+        """Gaussian-calibrated noise for ``features``-wide rows, for unmeasured cells."""
         return QuantisationNoise.calibrate(
             self.bits,
             symmetric=self.symmetric,
             per_channel=self.per_channel,
             group_size=self.group_size,
+            features=features,
         )
 
     def codec(self, bits: int, kind: str) -> ResidualCodec:
@@ -148,13 +149,16 @@ class Jolt(Compressor):
         """Independent rotation seed per side: keys even, values odd."""
         return 2 * self.seed + (0 if kind == "key" else 1)
 
-    def calibrate(self, x: torch.Tensor, kind: str) -> QuantisationNoise:
+    def calibrate(self, x: torch.Tensor, kind: str, spectrum: Spectrum) -> QuantisationNoise:
         """Measure this cell's quantisation noise with the real residual codec.
 
-        ``raw`` noise comes from coding ``x`` itself, so it is exact for rank
-        ``(0, 0)``; ``residual`` noise from coding the residual of a pilot
-        truncation at ``(T/8, dh/2)``, which on real caches is spikier than
-        Gaussian data and would otherwise be underestimated.
+        ``raw`` noise comes from coding ``x`` itself and casting back to its
+        dtype, exactly as a rank ``(0, 0)`` payload decodes, so it is exact for
+        that candidate. ``residual`` noise comes from coding the residual of a
+        pilot truncation at ``(T/8, dh/2)``, which on real caches is spikier
+        than Gaussian data. The pilot is placed at ``spectrum``'s predicted
+        truncation for its ranks, the axis :meth:`QuantisationNoise.of`
+        interpolates along.
         """
         heads, tokens, features = (int(size) for size in x.shape)
         shape = (heads, tokens, features)
@@ -169,24 +173,27 @@ class Jolt(Compressor):
             if width == 0:
                 continue
             codec = self.codec(width, kind)
-            raw[width] = (source, codec.decode(codec.encode(source), shape))
+            raw[width] = (x, codec.decode(codec.encode(source), shape).to(x.dtype))
             truncated[width] = (residual, codec.decode(codec.encode(residual), shape))
-        return QuantisationNoise.measure(
-            raw, truncated, pilot=pilot.token_tail_mass + pilot.feature_tail_mass
-        )
+        ranks = pilot.core.shape
+        at = spectrum.truncation_error(torch.tensor([ranks[1]]), torch.tensor([ranks[2]]))
+        return QuantisationNoise.measure(raw, truncated, pilot=float(at[0]))
 
     def cells(self, tensors: dict[str, torch.Tensor]) -> list[Cell]:
         """Measured allocation targets, one per named tensor."""
-        return [
-            Cell(
-                shape=(int(x.shape[0]), int(x.shape[1]), int(x.shape[2])),
-                kind=kind,
-                spectrum=Spectrum.from_tensor(x),
-                bits=self.bits,
-                noise=self.calibrate(x, kind),
+        cells = []
+        for kind, x in tensors.items():
+            spectrum = Spectrum.from_tensor(x)
+            cells.append(
+                Cell(
+                    shape=(int(x.shape[0]), int(x.shape[1]), int(x.shape[2])),
+                    kind=kind,
+                    spectrum=spectrum,
+                    bits=self.bits,
+                    noise=self.calibrate(x, kind, spectrum),
+                )
             )
-            for kind, x in tensors.items()
-        ]
+        return cells
 
     # ------------------------------------------------------------------
     # Compress
@@ -218,7 +225,7 @@ class Jolt(Compressor):
         assert self.allocator is not None
         cells = self.cells(tensors)
         cost = self.cost_model(next(iter(tensors.values())))
-        noise = self.noise()
+        noise = self.noise(int(next(iter(tensors.values())).shape[-1]))
         plan = self.allocator.optimize(cells, cost, noise)
         log.debug(
             "jolt plan target=%.3f achieved=%.3f predicted=%.3e picks=%s",
