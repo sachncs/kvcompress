@@ -6,7 +6,10 @@ Fails on:
   (``_x``, ``self._x``, ``def _f``, ``class _C``, ``import a as _b``,
   ``__x``); dunders (``__init__``) and the throwaway ``_`` are allowed;
 * any module-level ``def`` inside the ``kvfold`` package other than
-  ``__getattr__`` and functions decorated with ``@triton.jit``.
+  ``__getattr__`` and functions decorated with ``@triton.jit``;
+* any ``try`` statement inside the ``kvfold`` package. Check the condition
+  up front, return the failure as a value (``Allocator.attempt``), or
+  register cleanup with ``contextlib.ExitStack``.
 
 Usage::
 
@@ -42,7 +45,7 @@ class Violation:
 
 
 class ConventionChecker:
-    """Checks Python sources for leading-underscore names and free functions.
+    """Checks Python sources for leading-underscore names, free functions and ``try``.
 
     Args:
         package: directory name whose files may not define module-level functions.
@@ -130,6 +133,11 @@ class ConventionChecker:
                 for node in self.module_functions(tree)
                 if node.name not in self.allowed_functions
                 and not any(self.is_triton_jit(item) for item in node.decorator_list)
+            )
+            violations.extend(
+                Violation(path, node.lineno, "try statement")
+                for node in ast.walk(tree)
+                if isinstance(node, (ast.Try, ast.TryStar))
             )
         return sorted(violations, key=lambda violation: violation.line)
 

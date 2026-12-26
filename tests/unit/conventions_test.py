@@ -63,8 +63,19 @@ def test_flags_module_level_functions_only_in_package(module: ModuleType) -> Non
 
 
 def test_finds_functions_nested_in_top_level_blocks(module: ModuleType) -> None:
-    source = "try:\n    def helper():\n        pass\nexcept ImportError:\n    pass\n"
-    assert len(messages(module, source)) == 1
+    source = "if True:\n    def helper():\n        pass\n"
+    assert messages(module, source) == ["kvfold/x.py:2: module-level function 'helper'"]
+
+
+@pytest.mark.parametrize(
+    "handler",
+    ["except ValueError:", "finally:", "except* ValueError:"],
+)
+def test_flags_try_only_in_package(module: ModuleType, handler: str) -> None:
+    source = f"class A:\n    def f(self):\n        try:\n            pass\n        {handler}\n"
+    source += "            pass\n"
+    assert messages(module, source) == ["kvfold/x.py:3: try statement"]
+    assert messages(module, source, "scripts/x.py") == []
 
 
 def test_allows_triton_jit(module: ModuleType) -> None:

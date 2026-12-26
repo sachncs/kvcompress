@@ -154,6 +154,12 @@ algorithm. Results produced by JoLT or Flash with 0.2 are not meaningful (see
   payload snapshots, Hypothesis determinism and round-trip invariants,
   mutmut configuration, and `mkdocs build --strict` in CI. The `paper` and
   `bench` extras use `pyarrow` instead of `datasets`.
+- `kvfold/` has no `try` statements, and the convention checker keeps it that
+  way. `Allocator.attempt` returns an infeasible budget as a value,
+  `kvfold.lazy.OptionalModule` detects optional dependencies, and rollback
+  and cleanup run through `contextlib.ExitStack`. Compressors raise
+  `MethodConfigError` (now also a `ValueError`) from their own validation.
+  `Offload.run_transfer` returns whether it transferred anything.
 
 ### Removed
 

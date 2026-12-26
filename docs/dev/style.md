@@ -25,7 +25,25 @@ enforces this too.
 
 Configuration is a dataclass. Compressors are keyword-only dataclasses whose
 fields are their options, so `Compressor.options(method)` and validation in
-`__post_init__` are the single source of truth.
+`__post_init__` are the single source of truth. That validation raises
+`MethodConfigError` itself, naming the method and the field.
+
+## No try statements
+
+`kvfold/` contains no `try`, neither `except` nor `finally`; the convention
+checker rejects both. Each use has a direct replacement:
+
+- **Expected failure**: check the condition first (`method in catalogue`,
+  `shutil.which("git")`, required keys present) and raise or return.
+- **A failure the caller can recover from**: return it as a value.
+  `Allocator.attempt` returns `Plan | AllocatorNoFeasibleError`, and
+  `optimize` raises what `attempt` returns.
+- **Optional dependency**: `kvfold.lazy.OptionalModule(name).load()` returns
+  the module or `None`; `.version()` returns the distribution version or
+  `None`.
+- **Cleanup or rollback**: register it with `contextlib.ExitStack().callback`,
+  and `pop_all()` once the work has succeeded if the cleanup is only for
+  failure.
 
 ## Docstrings
 

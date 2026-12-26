@@ -41,9 +41,10 @@ Thanks for your interest in contributing to kvfold.
 - `kvfold.core` depends only on PyTorch; storage, adapters and the API build
   on it, never the other way round. Only adapter modules import Transformers
   or vLLM.
-- No leading-underscore names and no module-level functions in `kvfold/`
-  (classes, methods and dataclasses instead). The convention checker enforces
-  both.
+- No leading-underscore names, no module-level functions and no `try`
+  statements in `kvfold/` (classes, methods and dataclasses instead; see
+  `docs/dev/style.md` for what replaces `try`). The convention checker
+  enforces all three.
 - Public APIs have Google-style docstrings; the API reference is generated
   from them.
 - Anything random takes a seed and uses its own generator.
