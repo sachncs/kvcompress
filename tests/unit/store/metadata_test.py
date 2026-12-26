@@ -115,7 +115,6 @@ def test_meta_roundtrip_through_json() -> None:
     meta = Meta(
         method="flash",
         dtype="bfloat16",
-        layer_groups=4,
         bits_allowed=(0, 2, 4, 8),
         extras={"calibration": "default"},
     )

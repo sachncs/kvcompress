@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import contextlib
 import threading
+from concurrent.futures import ThreadPoolExecutor
 
 import pytest
 import torch
@@ -283,22 +284,18 @@ def test_cache_serializes_concurrent_store_and_retrieve(
     comp: Compressor, kv: tuple[torch.Tensor, torch.Tensor]
 ) -> None:
     cache = Cache(compressor=comp)
-    errors: list[BaseException] = []
+    barrier = threading.Barrier(16)
 
     def worker(layer: int) -> None:
-        try:
-            for _ in range(5):
-                cache.store(layer, kv[0], kv[1])
-                cache.retrieve(layer)
-        except BaseException as exc:  # pragma: no cover - reported by the assertion
-            errors.append(exc)
+        barrier.wait()
+        for _ in range(5):
+            cache.store(layer, kv[0], kv[1])
+            cache.retrieve(layer)
 
-    threads = [threading.Thread(target=worker, args=(layer,)) for layer in range(16)]
-    for thread in threads:
-        thread.start()
-    for thread in threads:
-        thread.join()
-    assert errors == []
+    # ``result()`` re-raises any worker failure in the test thread.
+    with ThreadPoolExecutor(max_workers=16) as pool:
+        for future in [pool.submit(worker, layer) for layer in range(16)]:
+            future.result()
     assert len(cache) == 16
     assert len(cache.metadata().index) == 32
     assert cache.memory_used() == cache.metadata().bytes_compressed()
@@ -308,24 +305,19 @@ def test_cache_concurrent_eviction_keeps_metadata_consistent(
     comp: Compressor, kv: tuple[torch.Tensor, torch.Tensor]
 ) -> None:
     cache = Cache(compressor=comp, max_layers=4)
-    errors: list[BaseException] = []
+    barrier = threading.Barrier(8)
 
     def worker(offset: int) -> None:
-        try:
-            for i in range(10):
-                layer = (offset + i) % 8
-                cache.store(layer, kv[0], kv[1])
-                with contextlib.suppress(CacheMissingLayerError):
-                    cache.retrieve(layer)
-        except BaseException as exc:  # pragma: no cover - reported by the assertion
-            errors.append(exc)
+        barrier.wait()
+        for i in range(10):
+            layer = (offset + i) % 8
+            cache.store(layer, kv[0], kv[1])
+            with contextlib.suppress(CacheMissingLayerError):
+                cache.retrieve(layer)
 
-    threads = [threading.Thread(target=worker, args=(t,)) for t in range(8)]
-    for thread in threads:
-        thread.start()
-    for thread in threads:
-        thread.join()
-    assert errors == []
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        for future in [pool.submit(worker, offset) for offset in range(8)]:
+            future.result()
     assert len(cache) == 4
     meta = cache.metadata()
     assert {entry.layer for entry in meta.layers} == set(cache.layers())
@@ -391,3 +383,33 @@ def test_pool_live_layers_matches_lru_eviction(
     pool.store(1, kv[0], kv[1])
     assert pool.live_layers == [1]
     assert list(pool.layers()) == [1]
+
+
+# Metadata-index consistency regressions (B-01: clear() resets the index;
+# B-02: eviction rebuilds it).
+
+
+def test_clear_resets_index() -> None:
+    meta = Meta(method="pass", dtype="float32")
+    meta.add_layer(LayerMeta(layer=3, kind="key", m=1, tokens=4, dh=4))
+    cache = Cache(compressor=Compressor.create("pass"), metadata=meta)
+    cache.store(0, torch.randn(1, 4, 4), torch.randn(1, 4, 4))
+    cache.clear()
+    assert meta.index == {}
+    assert meta.layers == []
+
+
+def test_evict_keeps_index_consistent() -> None:
+    cache = Cache(compressor=Compressor.create("pass"))
+    for layer in range(2):
+        cache.store(layer, torch.randn(1, 4, 4), torch.randn(1, 4, 4))
+    cache.evict_layer(0)
+    assert cache.meta.index == {(1, "key"): 0, (1, "value"): 1}
+
+
+def test_drop_layer_rebuilds_index() -> None:
+    meta = Meta(method="pass", dtype="float32")
+    for layer, kind in [(0, "key"), (0, "value"), (1, "key"), (1, "value")]:
+        meta.add_layer(LayerMeta(layer=layer, kind=kind, m=1, tokens=4, dh=4))
+    meta.drop_layer(0)
+    assert meta.index == {(1, "key"): 0, (1, "value"): 1}

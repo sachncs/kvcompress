@@ -138,12 +138,14 @@ class TestRandomized:
         assert not torch.allclose(first.s, second.s)
 
     def test_does_not_touch_global_rng(self, matrix: torch.Tensor) -> None:
+        # The global state is captured *after* the inputs exist, so only
+        # ``decompose`` is left free to advance it (regression B-07).
+        tall = torch.randn(300, 200, generator=torch.Generator().manual_seed(1))
         torch.manual_seed(123)
-        expected = torch.rand(3)
-        torch.manual_seed(123)
-        Randomized(seed=9, oversampling=2).decompose(torch.randn(300, 200), rank=4)
-        torch.manual_seed(123)
-        assert torch.equal(torch.rand(3), expected)
+        before = torch.get_rng_state()
+        Randomized(seed=9, oversampling=2).decompose(tall, rank=4)
+        Randomized(seed=9).decompose(matrix, rank=4)
+        assert torch.equal(torch.get_rng_state(), before)
 
     def test_close_to_exact_on_decaying_spectrum(self) -> None:
         generator = torch.Generator().manual_seed(3)

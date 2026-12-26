@@ -245,3 +245,60 @@ class TestIntQuantizer:
             length=4,
         )
         assert quantizer.dequantize(quantized).tolist() == [[-3.0, -1.0, 1.0, 3.0]]
+
+
+class TestEdgeContracts:
+    """Boundary behaviour pinned down by mutation testing of the quantiser."""
+
+    @pytest.mark.parametrize("bits", [2, 4, 8])
+    def test_unpack_returns_int64_codes(self, bits: int) -> None:
+        packer = BitPacker(bits)
+        codes = torch.arange(10, dtype=torch.int64).remainder(1 << bits).reshape(2, 5)
+        unpacked = packer.unpack(packer.pack(codes), 5)
+        assert unpacked.dtype == torch.int64
+        assert torch.equal(unpacked, codes)
+
+    def test_group_of_one_channel_is_allowed(self) -> None:
+        layout = ScaleLayout(per_channel=False, group_size=1)
+        count = layout.count(3, 4)
+        assert count == 12
+        assert isinstance(count, int)
+
+    @pytest.mark.parametrize("symmetric", [True, False])
+    def test_encoded_codes_are_int64(self, symmetric: bool) -> None:
+        quantizer = IntQuantizer(bits=4, symmetric=symmetric, clip_search=False)
+        blocks = torch.linspace(-1.0, 1.0, 16).reshape(2, 8)
+        scale, offset = quantizer.step(blocks.amin(0, keepdim=True), blocks.amax(0, keepdim=True))
+        assert quantizer.encode_codes(blocks, scale, offset).dtype == torch.int64
+
+    def test_narrow_range_keeps_full_resolution(self) -> None:
+        # Spans far below 1 must not be widened by the degenerate-span guard.
+        x = torch.linspace(0.0, 0.01, 256).reshape(32, 8)
+        quantizer = IntQuantizer(bits=8, symmetric=False)
+        restored = quantizer.dequantize(quantizer.quantize(x))
+        assert float((restored - x).abs().max()) <= 0.01 / 255
+
+    @pytest.mark.parametrize("bits", [2, 4])
+    def test_asymmetric_clip_search_picks_the_best_centred_ratio(self, bits: int) -> None:
+        generator = torch.Generator().manual_seed(3)
+        blocks = torch.randn(64, 8, generator=generator) + 2.0
+        blocks[0] = 40.0  # an outlier row makes clipping worthwhile
+        quantizer = IntQuantizer(bits=bits, symmetric=False)
+        low = blocks.amin(0, keepdim=True)
+        high = blocks.amax(0, keepdim=True)
+        scale, offset = quantizer.fit(blocks, low, high, (0,))
+        centre = (low + high) / 2
+        errors = torch.stack(
+            [
+                quantizer.squared_error(
+                    blocks,
+                    *quantizer.step(
+                        centre + (low - centre) * ratio, centre + (high - centre) * ratio
+                    ),
+                    (0,),
+                )
+                for ratio in IntQuantizer.clip_ratios
+            ]
+        )
+        best = errors.min(dim=0).values
+        torch.testing.assert_close(quantizer.squared_error(blocks, scale, offset, (0,)), best)

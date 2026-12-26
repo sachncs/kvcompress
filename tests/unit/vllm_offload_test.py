@@ -149,10 +149,10 @@ def test_compress_decompress_round_trip_separates_kv() -> None:
     handler = Offload(compressor=comp)
     # vLLM's standard layout: (num_layers, num_kv, T, dh).
     torch.manual_seed(0)
-    num_layers, T, dh = 2, 4, 8
-    K_orig = torch.randn(num_layers, T, dh)
-    V_orig = torch.randn(num_layers, T, dh)
-    block = torch.stack([K_orig, V_orig], dim=1)  # (num_layers, 2, T, dh)
+    num_layers, tokens, dh = 2, 4, 8
+    key_orig = torch.randn(num_layers, tokens, dh)
+    value_orig = torch.randn(num_layers, tokens, dh)
+    block = torch.stack([key_orig, value_orig], dim=1)  # (num_layers, 2, T, dh)
     stored = handler.compress_block(block)
     assert len(stored) == 2 * num_layers
     for layer in range(num_layers):
@@ -165,26 +165,26 @@ def test_compress_decompress_round_trip_separates_kv() -> None:
         )
     # Restore each layer; K and V come back distinct.
     for layer in range(num_layers):
-        K, V = handler.decompress_block(layer)
-        assert torch.allclose(K, K_orig[layer])
-        assert torch.allclose(V, V_orig[layer])
+        key, value = handler.decompress_block(layer)
+        assert torch.allclose(key, key_orig[layer])
+        assert torch.allclose(value, value_orig[layer])
         # K != V across the originals.
-        assert not torch.equal(K, V)
+        assert not torch.equal(key, value)
 
 
 def test_compress_block_handles_tuple_input() -> None:
-    """Accepts ``(K_block, V_block)`` tuple as well as the 4-D tensor."""
+    """Accepts ``(key_block, value_block)`` tuple as well as the 4-D tensor."""
     comp = Pass()
     handler = Offload(compressor=comp)
     torch.manual_seed(0)
-    K_orig = torch.randn(2, 4, 8)
-    V_orig = torch.randn(2, 4, 8)
-    stored = handler.compress_block((K_orig, V_orig))
+    key_orig = torch.randn(2, 4, 8)
+    value_orig = torch.randn(2, 4, 8)
+    stored = handler.compress_block((key_orig, value_orig))
     assert len(stored) == 4
     for layer in range(2):
-        K, V = handler.decompress_block(layer)
-        assert torch.allclose(K, K_orig[layer])
-        assert torch.allclose(V, V_orig[layer])
+        key, value = handler.decompress_block(layer)
+        assert torch.allclose(key, key_orig[layer])
+        assert torch.allclose(value, value_orig[layer])
 
 
 def test_compress_block_rejects_unknown_layout() -> None:
@@ -201,18 +201,18 @@ def test_decompress_block_returns_list_of_tuples_for_list_input() -> None:
     comp = Pass()
     handler = Offload(compressor=comp)
     torch.manual_seed(0)
-    K_orig = torch.randn(3, 4, 8)
-    V_orig = torch.randn(3, 4, 8)
-    block = torch.stack([K_orig, V_orig], dim=1)
+    key_orig = torch.randn(3, 4, 8)
+    value_orig = torch.randn(3, 4, 8)
+    block = torch.stack([key_orig, value_orig], dim=1)
     handler.compress_block(block)
     out = handler.decompress_block([0, 2])
     assert len(out) == 2
-    K0, V0 = out[0]
-    K2, V2 = out[1]
-    assert torch.allclose(K0, K_orig[0])
-    assert torch.allclose(V0, V_orig[0])
-    assert torch.allclose(K2, K_orig[2])
-    assert torch.allclose(V2, V_orig[2])
+    key0, value0 = out[0]
+    key2, value2 = out[1]
+    assert torch.allclose(key0, key_orig[0])
+    assert torch.allclose(value0, value_orig[0])
+    assert torch.allclose(key2, key_orig[2])
+    assert torch.allclose(value2, value_orig[2])
 
 
 def test_transfer_async_records_job_completion() -> None:

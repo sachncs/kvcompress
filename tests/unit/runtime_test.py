@@ -1,8 +1,9 @@
-"""Tests for the runtime profiler and lazy package exports."""
+"""Tests for the runtime profiler, seed context and lazy package exports."""
 
 from __future__ import annotations
 
 import pytest
+import torch
 
 import kvfold.runtime
 from kvfold.runtime.profile import CallRecord, Profile
@@ -60,5 +61,38 @@ def test_call_record_to_dict() -> None:
 def test_runtime_lazy_exports() -> None:
     assert kvfold.runtime.Profile is Profile
     assert kvfold.runtime.Seed is Seed
-    with pytest.raises(AttributeError):
+    with pytest.raises(AttributeError, match="no attribute 'Pool'"):
         kvfold.runtime.Pool  # noqa: B018
+
+
+def test_seed_restores_cpu_rng_state() -> None:
+    torch.manual_seed(123)
+    before = torch.get_rng_state()
+    with Seed(999):
+        torch.randn(4)
+    assert torch.equal(before, torch.get_rng_state())
+
+
+def test_seed_is_reproducible_inside_context() -> None:
+    with Seed(7):
+        first = torch.randn(4)
+    with Seed(7):
+        second = torch.randn(4)
+    assert torch.equal(first, second)
+
+
+def test_generator_is_seeded_and_independent_of_global_state() -> None:
+    before = torch.get_rng_state()
+    a = torch.randn(4, generator=Seed(5).generator())
+    b = torch.randn(4, generator=Seed(5).generator("cpu"))
+    assert torch.equal(a, b)
+    assert torch.equal(before, torch.get_rng_state())
+    assert not torch.equal(a, torch.randn(4, generator=Seed(6).generator()))
+
+
+def test_generator_falls_back_to_cpu_for_other_devices() -> None:
+    assert Seed(0).generator("meta").device.type == "cpu"
+
+
+def test_seed_repr() -> None:
+    assert repr(Seed(3)) == "Seed(value=3)"
