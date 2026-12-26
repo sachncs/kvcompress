@@ -29,7 +29,8 @@ compressor = Compressor.create("jolt", ratio=4.0)
 compressor.compress(key, value)
 
 record = compressor.history()[-1]
-print(record.to_dict())   # bytes, ratio, compress_ms, key_pick/value_pick = (r_token, r_feature, bits)
+# bytes, ratio, compress_ms, key_pick/value_pick = (r_token, r_feature, bits)
+print(record.to_dict())
 ```
 
 ## Inspect a cache store
@@ -41,7 +42,7 @@ from kvfold import Cache, Compressor
 
 cache = Cache(Compressor.create("jolt", ratio=3.0))
 cache.store(0, torch.randn(4, 64, 32), torch.randn(4, 64, 32))
-print(cache.stats())      # n_layers, bytes_original, bytes_compressed, bytes_resident, ...
+print(cache.stats())  # n_layers, bytes_original, bytes_compressed, bytes_resident, ...
 for entry in cache.metadata().layers:
     print(entry.layer, entry.kind, entry.r_token, entry.r_feature, entry.bits)
 ```
@@ -67,11 +68,11 @@ print(profile.summary())
 ```python-skip
 from kvfold import HF
 
-session = Compression.enable(model, "int8", ratio=2.0)
-print(session.active, HF.is_active(model))     # True True
-print(session.adapter.state())                 # immutable AdapterState snapshot
+session = Compression.enable(model, "int8")
+print(session.active, HF.is_active(model))  # True True
+print(session.adapter.state())  # immutable AdapterState snapshot
 session.disable()
-print(session.active, HF.is_active(model))     # False False
+print(session.active, HF.is_active(model))  # False False
 ```
 
 ## Common pitfalls
@@ -80,9 +81,12 @@ print(session.active, HF.is_active(model))     # False False
   a streaming loop.
 - **Reusing a cache object across enable/disable.** Let `generate` build a
   new cache after toggling compression.
-- **Comparing K and V errors separately.** JoLT trades value error for key
-  error when keys carry more energy; compare the energy-weighted combined
-  error.
+- **Comparing K and V errors separately.** JoLT gives bytes to whichever of
+  K and V is harder to compress; compare the combined
+  `sqrt((e_K² + e_V²) / 2)` error it minimises.
+- **Trusting reconstruction error alone.** It does not predict perplexity
+  well (see `docs/research/results.md`); measure with
+  `kvfold perplexity`, which scores tokens that read the compressed cache.
 - **Benchmarking on Gaussian data.** It has a flat spectrum and hides how the
   methods behave on real caches; capture K/V with `kvfold capture`.
 

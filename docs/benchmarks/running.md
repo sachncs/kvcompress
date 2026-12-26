@@ -42,7 +42,11 @@ kvfold benchmark --suite speed --length 1024 --head-dim 128 --ratio 3 --iteratio
 
 ## Perplexity
 
-Needs the `paper` extra (`datasets`) to download WikiText-2:
+Needs the `paper` extra (`transformers`, `pyarrow`). The WikiText-2 raw test
+split is downloaded as one pinned Parquet file. Each chunk's first half is
+prefilled into the cache, compressed when compression is enabled, and only the
+second half is scored. Those tokens read the cache, so compression shows up in
+the loss. A single forward pass over the chunk would never read the cache:
 
 ```bash
 kvfold --log-level INFO perplexity --model gpt2 --method jolt \

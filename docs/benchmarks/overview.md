@@ -37,7 +37,7 @@ samples = KvSample.load("tests/fixtures/kv/gpt2.safetensors")[:1]
 bench = ReconstructionBenchmark.standard(samples, methods=["jolt", "int4"], ratios=[4.0])
 bench.run()
 bench.report(Reporter())
-artefact = bench.to_dict()          # provenance, parameters, results
+artefact = bench.to_dict()  # provenance, parameters, results
 print(artefact["provenance"]["platform"])
 ```
 

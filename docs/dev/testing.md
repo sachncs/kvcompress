@@ -7,7 +7,7 @@
 | `tests/unit/core/` | compressors, allocator, quantiser, residual codec, rotations, SVD, Tucker, registry; contract and property tests |
 | `tests/unit/store/`, `tests/unit/bench/`, `tests/unit/paper/` | storage, benchmarks, perplexity |
 | `tests/unit/*.py` | adapters, CLI, errors, runtime, kernels, vLLM, conventions |
-| `tests/integration/` | GPT-2 generation, cache residency, Apple MPS (marked `integration` / `mps`) |
+| `tests/integration/` | GPT-2 generation, compressed forward passes and perplexity, cache residency, Apple MPS (marked `integration` / `mps`) |
 | `tests/docs/` | runs every Python block in `README.md` and `docs/` |
 | `tests/fixtures/kv/` | captured GPT-2 K/V (`gpt2.safetensors`) and its provenance (`gpt2.json`) |
 
@@ -73,10 +73,28 @@ uv run pytest --cov=kvfold --cov-report=term-missing
 
 ## Coverage
 
-The gate is 90% line coverage of `kvfold/` (`coverage report
---fail-under=90`). `kvfold/bench`, `kvfold/paper`, the vLLM adapters and the
-Triton kernel are omitted from the measurement because they need optional
-dependencies or hardware; they still have their own tests.
+CI fails below 95% combined line and branch coverage of `kvfold/`
+(`--cov-branch --cov-fail-under=95`). Only `kvfold/kernel/triton/tucker.py`
+is omitted, because it needs CUDA. The lowest packages are the adapters,
+runtime, cli and paper (85% to 92%); core, store, api and errors are near or
+at 100%.
+
+## Mutation testing
+
+`mutmut` is configured in `pyproject.toml` and runs in spawn mode: forked
+workers segfault on macOS, and mutmut counts a crashed worker as a killed
+mutant.
+
+```bash
+uv run --frozen --with mutmut mutmut run
+```
+
+Last measured scores, before the 0.3.0 switch to equal-weight allocation:
+`budget` 89.9% (up from 83.7%) and `quant` 94.5% (up from 92.0%); `jl` 79.3%,
+`residual` 89.5% and `tucker` 82.1% were not re-run. The remaining
+`budget`/`quant` survivors are equivalent mutants: log text, `strict=` on
+equal-length `zip`, dtype choices with the same numeric result, and the
+unused 8-bit packing branch.
 
 ## Fixtures
 

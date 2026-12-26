@@ -78,10 +78,15 @@ assert not session.active  # leaving the block restored the model
 ```
 
 `Compression.enable(model, method="flash", *, target_memory=None, ratio=None,
-cache_implementation="dynamic", device=None, **options)` takes exactly one of
-`target_memory` (fraction of the original cache, `0.25` = 4x) or `ratio`.
-Remaining keyword arguments are options of the chosen compressor. Call
-`session.disable()` instead of using `with` if you prefer.
+cache_implementation="dynamic", device=None, **options)` takes at most one of
+`target_memory` (fraction of the original cache, `0.25` = 4x) or `ratio`; with
+neither, the compressor's default applies. Fixed-rate methods such as `int4`
+need neither. Remaining keyword arguments are options of the chosen
+compressor. Call `session.disable()` instead of using `with` if you prefer.
+
+`generate()` uses the compressed cache automatically. A direct forward pass
+builds an ordinary cache unless you pass one:
+`model(ids, past_key_values=session.cache(), use_cache=True)`.
 
 ## Quick start: tensors directly
 
@@ -127,26 +132,40 @@ Error is the relative Frobenius error.
 
 | Layer | Contender | Achieved ratio | K error | V error |
 |---|---|---:|---:|---:|
-| 0 | `jolt@4x` | 4.02x | 0.058 | 0.236 |
+| 0 | `jolt@4x` | 4.01x | 0.159 | 0.084 |
 | 0 | `int4` | 3.99x | 0.126 | 0.156 |
 | 0 | `low@4x` | 4.18x | 0.455 | 0.627 |
-| 11 | `jolt@4x` | 4.03x | 0.153 | 0.140 |
+| 11 | `jolt@4x` | 4.01x | 0.169 | 0.134 |
 | 11 | `int4` | 3.99x | 0.114 | 0.147 |
 | 11 | `low@4x` | 4.18x | 0.613 | 0.732 |
+
+WikiText-2 perplexity (4 chunks of 512 tokens; the second half of each chunk
+is scored against a compressed cache of the first; ratios relative to the
+models' float32 cache):
+
+| Ratio | Contender | GPT-2 small | TinyLlama 1.1B |
+|---|---|---:|---:|
+| 1x | uncompressed | 26.21 | 9.96 |
+| 4x | `int8` / `jolt` | 26.22 / 26.31 | 9.97 / 9.96 |
+| 8x | `int4` / `jolt` | **27.69** / 31.61 | **13.08** / 18.91 |
 
 What the numbers say:
 
 - On real, non-repetitive text the KV cache is **not strongly low-rank**: the
   plain low-rank baseline is poor at every ratio.
 - JoLT reaches ratios the integer quantisers cannot (3x, 6x, ...) and, by
-  construction, never loses to rotated quantisation at equal bytes.
-- At a round ratio slightly *above* a quantiser's own rate JoLT can lose. On
-  layer 11, JoLT at 4.03x has a combined (energy-weighted) error of 0.147
+  construction, never loses to rotated quantisation at equal bytes *in
+  reconstruction error*.
+- **Reconstruction error is not model quality.** At 8x, `int4` beats JoLT on
+  perplexity on both models, even though their reconstruction errors are
+  similar. When a plain quantiser exists at your ratio, prefer it; use JoLT
+  for the ratios in between.
+- At a round ratio slightly *above* a quantiser's own rate JoLT can lose even
+  on reconstruction. On layer 11, JoLT at 4.01x has a combined error of 0.152
   against 0.131 for `int4` at 3.99x: the residual widths are only
-  `{0, 2, 4, 8}` and the budget is per layer, so the extra 1% compression
-  costs a step down in width somewhere.
-- JoLT compress takes roughly 0.2 to 0.3 s per layer on this CPU for
-  `(12, 256, 64)` K and V; restore takes a few milliseconds.
+  `{0, 2, 4, 8}` and the budget is per layer.
+- JoLT compress takes roughly 0.1 s per layer on this CPU for
+  `(12, 256, 64)` K and V; restore takes about a millisecond.
 
 Full tables, provenance and caveats: [results/README.md](results/README.md)
 and [docs/research/results.md](docs/research/results.md).

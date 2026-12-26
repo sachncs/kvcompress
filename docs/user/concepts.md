@@ -50,13 +50,13 @@ For every cell (one layer's keys or values) the allocator chooses
 `(rT, rd, b)`: token rank, feature rank and residual width, where `b` is in
 `{0, 2, 4, 8}` and `b = 0` means no residual. Rank `(0, 0)` means no
 factors, i.e. plain rotated quantisation. The allocator minimises the
-predicted total squared error of the layer's K and V under the budget
+sum of the predicted relative squared errors of the layer's K and V under the budget
 `bytes_original / ratio`, using an exact byte model and error predictions
 measured on the data. See the [algorithm walkthrough](../research/algorithm.md).
 
-The budget is **per layer**. K and V of a layer share one budget, so a layer
-whose keys carry most of the energy spends most of its bytes on keys, but
-bytes are not moved between layers.
+The budget is **per layer**. K and V of a layer share one budget, and each
+counts by its relative error, so whichever of the two is harder to compress
+gets more bytes. Bytes are not moved between layers.
 
 ## Payloads and format versions
 

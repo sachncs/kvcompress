@@ -7,35 +7,45 @@ Silicon CPU. Your model, context and hardware will differ, so measure.
 
 ## Quality
 
-Combined relative error (K and V, weighted by their energy) per layer:
+Reconstruction error per layer, as the root mean of the K and V relative
+errors:
 
 | Target | JoLT (layers 0 / 5 / 11) | Nearest quantiser (layers 0 / 5 / 11) |
 |---|---|---|
-| 2x | 0.010 / 0.020 / 0.029 at 2.00x to 2.03x | `int8` 0.009 / 0.010 / 0.012 at 2.00x |
-| 3x | 0.046 / 0.050 / 0.092 at 3.02x | none: `int8` is 2x, `int4` is 3.99x |
-| 4x | 0.068 / 0.100 / 0.147 at 4.02x to 4.03x | `int4` 0.127 / 0.133 / 0.131 at 3.99x |
-| 6x | 0.109 / 0.177 / 0.277 at 6.02x to 6.07x | none |
-| 8x | 0.184 / 0.272 / 0.390 at 8.08x to 8.15x | `int2` 0.419 / 0.443 / 0.381 at 7.96x |
+| 2x | 0.024 / 0.021 / 0.029 at 2.00x to 2.03x | `int8` 0.010 / 0.010 / 0.012 at 2.00x |
+| 3x | 0.064 / 0.067 / 0.093 at 3.02x | none: `int8` is 2x, `int4` is 3.99x |
+| 4x | 0.127 / 0.117 / 0.152 at 4.01x | `int4` 0.142 / 0.130 / 0.131 at 3.99x |
+| 6x | 0.212 / 0.234 / 0.280 at 6.01x to 6.04x | none |
+| 8x | 0.292 / 0.327 / 0.389 at 8.08x to 8.15x | `int2` 0.457 / 0.419 / 0.381 at 7.96x |
+
+Model quality is a different matter. WikiText-2 perplexity (see
+[Measured results](../research/results.md#perplexity); ratios relative to a
+float32 cache):
+
+| Ratio | GPT-2 small | TinyLlama 1.1B |
+|---|---|---|
+| 4x | `int8` 26.22, `jolt` 26.31 | `int8` 9.97, `jolt` 9.96 |
+| 8x | `int4` **27.69**, `jolt` 31.61 | `int4` **13.08**, `jolt` 18.91 |
 
 Reading it:
 
-- At 2x, `int8` wins: it sits at 1.997x, just under a 2x budget, so JoLT
-  cannot afford 8-bit codes for every element and must mix in fewer bits.
-  If you want 2x, use `int8`.
-- At 3x and 6x there is no integer quantiser; JoLT gives you the point.
-- At 4x and 8x JoLT wins clearly on layers 0 and 5 and loses slightly on
-  layer 11, whose keys and values carry similar energy and are not low rank.
-- `low` (plain SVD) is far worse everywhere (0.31 to 0.80).
+- **If a plain quantiser exists at your ratio, use it.** `int8` is about
+  lossless at 2x relative to float16. `int4` at about 4x relative to float16
+  beats JoLT on perplexity, even though JoLT's reconstruction error is
+  similar or lower.
+- **Use JoLT for ratios no quantiser offers**, such as 3x or 6x relative to
+  float16, or when you need a byte budget met exactly.
+- `low` (plain SVD) is far worse everywhere (0.38 to 0.80).
 
 ## Speed
 
-JoLT compress costs about 190 to 270 ms per layer for `(12, 256, 64)` K and V
-on this CPU; Flash 165 to 315 ms; restore 1.4 to 3.9 ms (`results/speed.json`).
+JoLT compress costs about 95 to 140 ms per layer for `(12, 256, 64)` K and V
+on this CPU; Flash 77 to 108 ms; restore 0.7 to 2.0 ms (`results/speed.json`).
 Most of JoLT's time goes into measuring the cell before allocating: mode
 spectra, plus the real residual codec run on the tensor and on a pilot
 truncation for every candidate width. In a spot check on layer 5 at 4x
-(three runs, `Jolt.cells` timed separately), that took 118 to 155 ms of a
-187 to 229 ms compress call. Integer quantisation takes 1 to 28 ms.
+(three runs, `Jolt.cells` timed separately), that took 75 to 100 ms of a
+122 to 154 ms compress call. Integer quantisation takes 0.3 to 16 ms.
 
 With the Hugging Face integration each decoding step recompresses every
 layer, so JoLT adds that cost per layer per token. Prefer it for caches that

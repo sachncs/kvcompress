@@ -1,12 +1,13 @@
 # Troubleshooting
 
-## `ValueError: Exactly one of target_memory or ratio must be provided.`
+## `ValueError: Pass at most one of target_memory and ratio.`
 
-`Compression.enable` needs one rate:
+`Compression.enable` takes one rate or none (the compressor's default):
 
 ```python-skip
 Compression.enable(model, "flash", target_memory=0.25)
 Compression.enable(model, "flash", ratio=4.0)
+Compression.enable(model, "int4")  # fixed-rate methods take no rate
 ```
 
 ## `UnsupportedMethodError: unknown method ...`

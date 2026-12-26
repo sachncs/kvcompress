@@ -64,15 +64,28 @@ session.disable()  # idempotent; also done by leaving a `with` block
 
 `Compression.enable` validates everything before touching the model:
 
-- exactly one of `target_memory` / `ratio` (`ValueError` otherwise);
+- at most one of `target_memory` / `ratio` (`ValueError` otherwise); with
+  neither, the compressor's default applies;
 - `target_memory` must be a real number in `(0, 1]` (`TargetMemory` raises
   `TypeError` or `ValueError`);
 - the method must be registered (`UnsupportedMethodError`) and options must be
   fields of that compressor (`MethodConfigError`).
 
 If the method has a `ratio` option (`jolt`, `flash`, `low`) the resolved ratio
-is passed to it; fixed-rate methods ignore it. The session exposes `model`,
-`active`, `stats` (a `CompressionStats`) and `adapter`.
+is passed to it; fixed-rate methods ignore it and log a warning. The session
+exposes `model`, `active`, `stats` (a `CompressionStats`), `adapter` and
+`cache()`.
+
+`generate()` builds the compressed cache itself. A direct forward pass builds
+an ordinary, uncompressed cache unless you pass `session.cache()`:
+
+```python-skip
+with Compression.enable(model, "int4") as session:
+    out = model(ids, past_key_values=session.cache(), use_cache=True)
+```
+
+Each new cache clears the session's store, so use one cache at a time per
+session.
 
 ```python
 import pytest

@@ -13,7 +13,7 @@ and V together:
 1. **Measure** each cell: its mode spectra and its quantisation noise, using
    the real residual codec (`Jolt.cells`, `Jolt.calibrate`).
 2. **Allocate** `(r_token, r_feature, bits)` per cell, minimising the
-   energy-weighted predicted squared error under the byte budget with an exact
+   sum of the cells' predicted relative squared errors under the byte budget, with an exact
    cost model (`Allocator.optimize` in `kvfold/core/budget.py`).
 3. **Encode** each cell: partial Tucker factors in their storage dtype, then
    the residual against those stored factors (`Jolt.encode_pick`).
@@ -92,7 +92,7 @@ for bits in (2, 4, 8):
     codec = ResidualCodec(bits=bits, seed=0)
     restored = codec.decode(codec.encode(residual), (4, 64, 32))
     error = float((residual - restored).norm() / residual.norm())
-    print(bits, round(error, 4))   # falls steeply with bit width
+    print(bits, round(error, 4))  # falls steeply with bit width
 ```
 
 ### The quantiser
@@ -177,10 +177,14 @@ pilot fraction (residual curve) and `t = 1` (raw curve); below the pilot the
 residual curve applies. A candidate's predicted relative squared error is
 `t(rT, rd) · ε²(b, t)` with `ε²(0) = 1`.
 
-Each cell carries its energy `‖X‖²`. Allocators minimise total distortion
-`Σ energy · error`, so a cell with more energy (often the keys) gets more
-bytes. Energies are normalised to fractions before the search so the Lagrange
-multiplier's range does not depend on tensor scale.
+Allocators minimise `Σ error`, the sum of each cell's *relative* squared
+error, so K and V count equally whatever their norms. An earlier version
+weighted each error by the cell's energy `‖X‖²`. On Llama-family models,
+where the keys' norm far exceeds the values', that gave the values almost no
+bytes. TinyLlama's WikiText-2 perplexity at 8x was 1313 with energy weights,
+26100 with `√energy` weights, and 18.9 with equal weights (baseline 9.96).
+Attention reads K through a softmax and V linearly, so a relative error in
+either one matters regardless of its scale.
 
 ## 5. Search
 
@@ -189,8 +193,8 @@ and V together.
 
 - **`Bisect`** (default) bisects `log10 λ` over `[-24, 6]` for 80 steps,
   finding the smallest `λ` whose per-cell minimisers of
-  `distortion + λ · cost` fit the budget; then `Allocator.fill` spends the
-  leftover bytes on the upgrade with the best distortion drop per byte,
+  `error + λ · cost` fit the budget; then `Allocator.fill` spends the
+  leftover bytes on the upgrade with the best error drop per byte,
   repeatedly, until nothing fits.
 - **`Greedy`** starts from every cell's cheapest candidate and only runs the
   same fill.
@@ -217,8 +221,8 @@ stored factors plus the decoded residual, cast back to the input dtype.
 
 ## 7. The closed loop
 
-After encoding, `encode_all` measures the actual energy-weighted squared
-error of the payloads. It then re-runs the allocator with
+After encoding, `encode_all` measures the payloads' actual summed relative
+squared error. It then re-runs the allocator with
 `RankGrid(factored=False)`, i.e. only rank `(0, 0)` candidates. Their
 predicted errors are exact, because rank `(0, 0)` uses the raw noise measured
 by running the codec on `X` itself. If that residual-only allocation is
