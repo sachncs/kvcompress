@@ -29,8 +29,8 @@ fields are their options, so `Compressor.options(method)` and validation in
 
 ## Docstrings
 
-Google style, checked by `pydocstyle --convention=google` (module, package,
-magic-method and `__init__` docstrings exempt). Every public class documents
+Google style, checked by ruff's pydocstyle rules (`D`, `google`
+convention, configured in `ruff.toml`; tests are exempt). Every public class documents
 its `Attributes:`, every public method its `Args:`, `Returns:` and
 `Raises:` where they apply. The API reference is rendered from these
 docstrings by mkdocstrings, so write them for readers of the website.

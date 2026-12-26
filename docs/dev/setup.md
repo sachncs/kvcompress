@@ -17,7 +17,6 @@ tool through `uv run` (or `uv run --frozen` to forbid lockfile changes).
 uv run ruff check kvfold tests examples scripts
 uv run ruff format --check kvfold tests examples scripts
 uv run mypy kvfold
-uv run pydocstyle --convention=google --match='.*\.py' --add-ignore=D100,D104,D105,D107 kvfold
 uv run python scripts/check_conventions.py      # no leading-underscore names, no free functions
 uv run python scripts/check_doc_links.py        # relative Markdown links resolve
 uv run pytest -m "not slow and not integration and not gpu" --cov=kvfold
