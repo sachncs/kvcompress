@@ -3,19 +3,30 @@ line-length = 100
 extend-exclude = ["build", "dist", ".venv"]
 
 [lint]
-select = ["E", "F", "W", "I", "N", "UP", "B", "C4", "SIM", "RUF", "PT", "TID", "ARG", "PL"]
-# Lazy imports are intentional: optional integrations must not become hard
-# dependencies of the core package. Scientific tensor notation is also kept
-# in algorithm and kernel code for parity with the published equations.
+select = [
+    "E", "F", "W", "I", "N", "UP", "B", "C4", "SIM", "RUF", "PT", "TID", "ARG", "PL",
+    "D", "BLE", "TRY",
+]
 ignore = [
     "PLR0913", "PLR2004", "B008", "UP040",
-    "PLC0415", "N803", "N806", "N815", "RUF002", "RUF003",
-    # Protocol-compatible constructors intentionally accept unused options.
-    "ARG001", "ARG002",
+    # Lazy imports are intentional: optional integrations must not become hard
+    # dependencies of the core package.
+    "PLC0415",
+    # Mathematical notation (λ, ×, …) in docstrings and comments mirrors the paper.
+    "RUF002", "RUF003",
+    # Error messages are built inline with the offending values; the typed
+    # exception hierarchy in kvfold.errors already carries the category.
+    "TRY003",
 ]
 
+[lint.pydocstyle]
+convention = "google"
+
 [lint.per-file-ignores]
-"tests/**/*.py" = ["PLR0915", "N806", "ARG"]
+# Tests document intent through their names; test doubles mirror third-party
+# signatures (Transformers ``generate``, vLLM hooks, monkeypatched callables)
+# whose arguments they deliberately ignore.
+"tests/**/*.py" = ["PLR0915", "D", "ARG001", "ARG002", "ARG005"]
 "examples/**/*.py" = ["E402"]
 "kvfold/adapter/huggingface.py" = ["E402", "PLR0915"]
 "kvfold/adapter/vllm.py" = ["PLR0912", "PLR0915"]
