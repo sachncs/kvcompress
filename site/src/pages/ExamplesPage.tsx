@@ -64,19 +64,19 @@ export function ExamplesPage() {
           <h1 className="page-title">Start with a pattern. Then measure your own.</h1>
           <p className="page-lede">The examples below are kept on the product site so you can understand the integration before opening the repository. The full runnable files remain in source control.</p>
           <div className="mt-8 flex flex-wrap gap-3">
-            <a className="btn-primary light:btn-light-primary" href="?page=onboarding">Set up the repo <span aria-hidden>→</span></a>
-            <a className="btn-ghost light:btn-light-ghost" href="?page=docs">Read the contract <span aria-hidden>→</span></a>
+            <a className="btn-primary" href="?page=onboarding">Set up the repo <span aria-hidden>→</span></a>
+            <a className="btn-secondary" href="?page=docs">Read the contract <span aria-hidden>→</span></a>
           </div>
         </div>
       </section>
       <section className="container-x mt-16 grid gap-6 pb-24 lg:grid-cols-2">
         {examples.map((example) => (
-          <article className="surface overflow-hidden light:surface-light" key={example.number}>
+          <article className="surface overflow-hidden" key={example.number}>
             <div className="p-6">
-              <div className="flex items-center gap-3"><span className="font-mono text-xs text-blue-300 light:text-blue-700">{example.number}</span><h2 className="text-xl font-semibold tracking-tight">{example.title}</h2></div>
-              <p className="mt-3 max-w-xl text-sm leading-6 text-ink-400 light:text-ink-600">{example.body}</p>
+              <div className="flex items-center gap-3"><span className="font-mono text-xs text-brand-fg">{example.number}</span><h2 className="text-xl font-semibold tracking-tight">{example.title}</h2></div>
+              <p className="mt-3 max-w-xl text-sm leading-6 text-muted">{example.body}</p>
             </div>
-            <div className="border-t border-white/[0.08] bg-[#0a0b10] light:border-ink-900/[0.08] light:bg-[#f7f8fb]"><pre className="overflow-x-auto p-6 font-mono text-xs leading-6 text-ink-200 light:text-ink-700"><code>{example.code}</code></pre></div>
+            <div className="border-t border-line bg-canvas"><pre className="overflow-x-auto p-6 font-mono text-xs leading-6 text-fg"><code>{example.code}</code></pre></div>
           </article>
         ))}
       </section>

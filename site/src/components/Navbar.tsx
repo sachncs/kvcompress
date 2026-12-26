@@ -8,7 +8,7 @@ export function Navbar() {
   const [menuOpen, setMenuOpen] = useState(false);
 
   useEffect(() => {
-    const onScroll = () => setScrolled(window.scrollY > 16);
+    const onScroll = () => setScrolled(window.scrollY > 8);
     onScroll();
     window.addEventListener('scroll', onScroll, { passive: true });
     return () => window.removeEventListener('scroll', onScroll);
@@ -16,25 +16,23 @@ export function Navbar() {
 
   return (
     <header
-      className={`fixed inset-x-0 top-0 z-50 transition-all duration-500 ease-out-expo ${
-        scrolled
-          ? 'backdrop-blur-xl bg-ink-950/70 light:bg-white/70 border-b border-white/[0.06] light:border-ink-900/[0.06]'
-          : ''
+      className={`fixed inset-x-0 top-0 z-50 transition-colors duration-300 ${
+        scrolled || menuOpen ? 'border-b border-line bg-canvas/85 backdrop-blur-xl' : 'border-b border-transparent'
       }`}
     >
-      <div className="container-x flex h-14 items-center justify-between">
-        <a href="#top" className="flex items-center" aria-label="kvfold home">
+      <a
+        href="#main"
+        className="sr-only focus:not-sr-only focus:absolute focus:left-4 focus:top-3 focus:rounded-md focus:bg-surface focus:px-3 focus:py-2 focus:text-sm"
+      >
+        Skip to content
+      </a>
+      <div className="container-x flex h-16 items-center justify-between gap-6">
+        <a href="?page=home" className="flex items-center rounded-md" aria-label="kvfold home">
           <Logo />
         </a>
-        <nav className="hidden items-center gap-7 md:flex">
+        <nav aria-label="Main" className="hidden items-center gap-7 md:flex">
           {navLinks.map((l) => (
-            <a
-              key={l.href}
-              href={l.href}
-              target={l.href.startsWith('http') ? '_blank' : undefined}
-              rel={l.href.startsWith('http') ? 'noreferrer' : undefined}
-              className="nav-link light:nav-link-light"
-            >
+            <a key={l.href} href={l.href} className="nav-link">
               {l.label}
             </a>
           ))}
@@ -44,9 +42,10 @@ export function Navbar() {
           <ThemeToggle />
           <button
             type="button"
-            className="inline-flex h-9 w-9 items-center justify-center rounded-full text-ink-400 ring-1 ring-white/10 md:hidden light:text-ink-700 light:ring-ink-900/10"
+            className="inline-flex h-9 w-9 items-center justify-center rounded-full text-muted ring-1 ring-line hover:text-fg md:hidden"
             aria-label={menuOpen ? 'Close navigation menu' : 'Open navigation menu'}
             aria-expanded={menuOpen}
+            aria-controls="mobile-nav"
             onClick={() => setMenuOpen((open) => !open)}
           >
             <span aria-hidden className="text-lg leading-none">{menuOpen ? '×' : '☰'}</span>
@@ -54,15 +53,13 @@ export function Navbar() {
         </div>
       </div>
       {menuOpen && (
-        <nav className="border-t border-white/[0.06] bg-ink-950/95 px-6 py-4 backdrop-blur-xl md:hidden light:border-ink-900/[0.06] light:bg-white/95">
-          <div className="container-x flex flex-col gap-1 px-0">
+        <nav id="mobile-nav" aria-label="Mobile" className="border-t border-line md:hidden">
+          <div className="container-x flex flex-col py-3">
             {navLinks.map((l) => (
               <a
                 key={l.href}
                 href={l.href}
-                target={l.href.startsWith('http') ? '_blank' : undefined}
-                rel={l.href.startsWith('http') ? 'noreferrer' : undefined}
-                className="rounded-xl px-3 py-3 text-sm text-ink-300 hover:bg-white/[0.05] hover:text-ink-50 light:text-ink-700 light:hover:bg-ink-900/[0.04] light:hover:text-ink-900"
+                className="rounded-lg px-2 py-3 text-base text-muted hover:bg-raised hover:text-fg"
                 onClick={() => setMenuOpen(false)}
               >
                 {l.label}

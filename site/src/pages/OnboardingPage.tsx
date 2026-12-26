@@ -29,7 +29,7 @@ export function OnboardingPage() {
         <CodePanel label="terminal · checks" code={checks} />
       </section>
 
-      <section className="container-x mt-24 grid gap-12 border-t border-white/[0.08] pb-24 pt-16 light:border-ink-900/[0.08] lg:grid-cols-2" id="contributing">
+      <section className="container-x mt-24 grid gap-12 border-t border-line pb-24 pt-16 lg:grid-cols-2" id="contributing">
         <div>
           <p className="eyebrow">Contribution loop</p>
           <h2 className="page-section-title">Make the change easy to review.</h2>
@@ -51,7 +51,7 @@ export function OnboardingPage() {
             <MapCard path="tests/" body="Unit, integration, MPS, and property evidence." />
             <MapCard path="site/src/" body="Product surface and standalone docs." />
           </div>
-          <div className="mt-8 rounded-2xl bg-white/[0.04] p-5 text-sm leading-6 text-ink-300 ring-1 ring-white/[0.08] light:bg-ink-900/[0.04] light:text-ink-700 light:ring-ink-900/[0.08]">
+          <div className="mt-8 rounded-2xl bg-raised p-5 text-sm leading-6 text-muted ring-1 ring-line">
             Security reports should use the repository’s private reporting process. Do not include model weights, prompts, generated text, or cache contents in public issues.
           </div>
         </div>
@@ -61,17 +61,17 @@ export function OnboardingPage() {
 }
 
 function CodePanel({ label, code }: { label: string; code: string }) {
-  return <div className="code-panel"><div className="code-panel-head"><span>{label}</span><span className="text-ink-500">copy into your shell</span></div><pre><code>{code}</code></pre></div>;
+  return <div className="code-panel"><div className="code-panel-head"><span>{label}</span><span className="text-subtle">copy into your shell</span></div><pre><code>{code}</code></pre></div>;
 }
 
 function OnboardingCard({ number, title, body }: { number: string; title: string; body: string }) {
-  return <div className="surface p-6 light:surface-light"><span className="font-mono text-xs text-blue-300 light:text-blue-700">{number}</span><h2 className="mt-8 text-lg font-semibold">{title}</h2><p className="mt-2 text-sm leading-6 text-ink-400 light:text-ink-600">{body}</p></div>;
+  return <div className="surface p-6"><span className="font-mono text-xs text-brand-fg">{number}</span><h2 className="mt-8 text-lg font-semibold">{title}</h2><p className="mt-2 text-sm leading-6 text-muted">{body}</p></div>;
 }
 
 function Step({ n, title, body }: { n: string; title: string; body: string }) {
-  return <li className="flex gap-4"><span className="font-mono text-xs text-blue-300 light:text-blue-700">{n}</span><div><h3 className="font-medium">{title}</h3><p className="mt-1 text-sm leading-6 text-ink-400 light:text-ink-600">{body}</p></div></li>;
+  return <li className="flex gap-4"><span className="font-mono text-xs text-brand-fg">{n}</span><div><h3 className="font-medium">{title}</h3><p className="mt-1 text-sm leading-6 text-muted">{body}</p></div></li>;
 }
 
 function MapCard({ path, body }: { path: string; body: string }) {
-  return <div className="rounded-2xl border border-white/[0.08] p-4 light:border-ink-900/[0.08]"><code className="text-xs text-blue-300 light:text-blue-700">{path}</code><p className="mt-2 text-xs leading-5 text-ink-400 light:text-ink-600">{body}</p></div>;
+  return <div className="rounded-2xl border border-line p-4"><code className="text-xs text-brand-fg">{path}</code><p className="mt-2 text-xs leading-5 text-muted">{body}</p></div>;
 }

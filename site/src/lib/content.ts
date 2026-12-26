@@ -1,13 +1,18 @@
+/*
+ * Words on the site. Every measured number lives in results.ts, read from
+ * the repository's results/*.json, so nothing here can go stale.
+ */
+
 export const site = {
   name: 'kvfold',
-  tagline: 'Universal plug-and-play KV cache compression.',
-  description:
-    'kvfold compresses the KV cache of decoder-only LLMs: JoLT, Flash, integer, FP8 and low-rank baselines behind one Compressor interface, with measured, reproducible trade-offs.',
-  repo: 'sachncs/kvcompress',
+  version: '0.3.0',
+  tagline: 'KV cache compression for decoder-only LLMs, with measured trade-offs.',
+  repo: 'https://github.com/sachncs/kvcompress',
   author: 'sachin',
   license: 'Apache-2.0',
   paper: {
-    title: 'A JoLT for the KV Cache: Near-Lossless KV Cache Compression via Joint Tucker and JL-Residual Allocation for LLMs',
+    title:
+      'A JoLT for the KV Cache: Near-Lossless KV Cache Compression via Joint Tucker and JL-Residual Allocation for LLMs',
     authors: 'Krishnan, R. & Schulz, V.',
     year: '2026',
     arxiv: '2607.12550',
@@ -16,222 +21,96 @@ export const site = {
 } as const;
 
 export const navLinks = [
+  { label: 'Results', href: '?page=home#results' },
   { label: 'Methods', href: '?page=home#methods' },
-  { label: 'How it works', href: '?page=home#how' },
-  { label: 'Benchmarks', href: '?page=home#benchmarks' },
-  { label: 'Integrations', href: '?page=home#integrations' },
+  { label: 'Quickstart', href: '?page=home#quickstart' },
+  { label: 'Status', href: '?page=home#status' },
   { label: 'Docs', href: '?page=docs' },
 ];
 
-export const hero = {
-  eyebrow: 'v0.3.0 · Open Source · Apache-2.0',
-  title: 'KV cache, folded',
-  subtitle:
-    'A single function call reduces decoder-only LLM KV-cache memory — with explicit quality and compatibility trade-offs, inside Hugging Face.',
-  primaryCta: { label: 'Install from source', href: '#install' },
-  secondaryCta: { label: 'Read the paper', href: 'https://arxiv.org/abs/2607.12550' },
-  codeLines: [
-    { text: 'from', tone: 'kw' },
-    { text: ' kvfold ' },
-    { text: 'import', tone: 'kw' },
-    { text: ' Compression\n' },
-    { text: '\n' },
-    { text: 'with', tone: 'kw' },
-    { text: ' Compression.enable(\n    model,\n    ' },
-    { text: '"flash"', tone: 'str' },
-    { text: ',\n    target_memory=', tone: 'kw' },
-    { text: '0.25', tone: 'num' },
-    { text: ',\n' },
-    { text: '):\n    model.generate(', tone: 'kw' },
-    { text: '...', tone: 'str' },
-    { text: ')', tone: 'kw' },
-  ] as { text: string; tone?: 'kw' | 'str' | 'comment' | 'fn' | 'num' }[],
+export const heroCode = `from kvfold import Compression
+
+# any ratio > 1; exiting restores the model
+with Compression.enable(model, "jolt", ratio=3.0) as s:
+    out = model.generate(**inputs, max_new_tokens=64)
+
+s.stats.snapshot()["ratio"]   # about 3.0`;
+
+export type Method = {
+  name: string;
+  label: string;
+  rate: string;
+  summary: string;
+  when: string;
+  speedLabel?: string;
 };
 
-export const valueProps = [
-  {
-    title: 'One call. Every model.',
-    description:
-      'Compression.enable wraps a Hugging Face causal LM through a model-scoped cache hook. No model surgery; leave the with block to restore it.',
-  },
-  {
-    title: 'Built around the JoLT paper.',
-    description:
-      'Independent implementation of Krishnan & Schulz (2026): partial Tucker factors, an exactly invertible rotated residual and a per-layer rate-distortion allocator.',
-  },
-  {
-    title: 'Deployment paths, clearly scoped.',
-    description:
-      'vLLM export/import and an optional Triton kernel are exposed; GPU and vLLM hardware runs are still pending.',
-  },
-  {
-    title: 'Honest failure modes.',
-    description:
-      'Published numbers include the cases where a plain quantiser wins. Old, wrong numbers are withdrawn, not hidden.',
-  },
-];
-
-export const methods = [
+export const methods: Method[] = [
   {
     name: 'jolt',
     label: 'JoLT',
-    description:
-      'Partial Tucker factors plus a rotated, quantised residual; ranks and bit widths chosen per layer under an exact byte budget.',
-    ratio: 'any ratio > 1',
-    quality: 'never worse than rotated quantisation at equal bytes',
+    rate: 'any ratio > 1',
+    summary:
+      'Partial Tucker factors plus a quantised residual; ranks and bit widths chosen per layer under an exact byte budget.',
+    when: 'Ratios no quantiser offers (3x, 6x), or an exact memory budget.',
+    speedLabel: 'jolt@4x',
   },
   {
     name: 'flash',
     label: 'Flash',
-    description:
-      'JoLT with a seeded randomised token-mode SVD, aimed at long contexts. Not yet benchmarked beyond 256 tokens.',
-    ratio: 'any ratio > 1',
-    quality: 'within 0.001 of JoLT on GPT-2',
-    recommended: true,
+    rate: 'any ratio > 1',
+    summary: 'JoLT with a seeded randomised token-mode SVD: faster to compress, near-identical error.',
+    when: 'Same as JoLT, when compress time matters.',
+    speedLabel: 'flash@4x',
   },
   {
-    name: 'low',
-    label: 'Low',
-    description:
-      'Truncated-SVD baseline. Real KV caches are not low rank enough for it to compete; kept as a reference point.',
-    ratio: 'any ratio > 1',
-    quality: 'poor on real K/V',
-  },
-  {
-    name: 'int4',
-    label: 'Int2 / Int4 / Int8',
-    description:
-      'Symmetric per-channel integer codes using all 2^b levels, with a clipping search at 2 and 4 bits. Fast and hard to beat at its own rate.',
-    ratio: '7.96× / 3.99× / 2.00×',
-    quality: 'fixed rate',
+    name: 'int8 · int4 · int2',
+    label: 'Integer',
+    rate: '2x · 4x · 8x',
+    summary: 'Symmetric per-channel integer codes using all 2^b levels, with a clipping search at 2 and 4 bits.',
+    when: 'Whenever one sits at your ratio: best perplexity at 4x and 8x.',
+    speedLabel: 'int4',
   },
   {
     name: 'fp8',
     label: 'Float8',
-    description:
-      'Scaled E4M3 / E5M2 stored as bit-cast bytes with per-channel scales. Not available on Apple MPS.',
-    ratio: '2×',
-    quality: 'fixed rate',
+    rate: '2x',
+    summary: 'Scaled E4M3 / E5M2 with per-channel scales. Not available on Apple MPS.',
+    when: 'Hardware with native FP8.',
+    speedLabel: 'fp8',
+  },
+  {
+    name: 'low',
+    label: 'Low-rank',
+    rate: 'any ratio > 1',
+    summary: 'Truncated SVD. Real KV caches are not low rank enough for it to compete.',
+    when: 'As a reference point only.',
+    speedLabel: 'low@4x',
   },
   {
     name: 'pass',
     label: 'Pass',
-    description:
-      'Passthrough baseline. Useful for A/B tests, regression guards, and confirming a measurement pipeline.',
-    ratio: '1×',
-    quality: 'baseline',
+    rate: '1x',
+    summary: 'Identity baseline for A/B tests and regression guards.',
+    when: 'Checking a measurement pipeline.',
   },
 ];
 
-export const howSteps = [
-  {
-    n: '01',
-    title: 'Wrap the cache.',
-    body:
-      'Compression.enable installs a model-scoped cache hook. The cache keeps only compressed payloads; attention sees reconstructed tensors.',
-  },
-  {
-    n: '02',
-    title: 'Pick a strategy.',
-    body:
-      'Choose jolt, flash, int2/int4/int8, fp8 or low. Or add your own: subclass Compressor, name it, and it registers itself.',
-  },
-  {
-    n: '03',
-    title: 'Set a budget.',
-    body:
-      'Pass a ratio (3.0) or a memory target (0.25). The allocator picks ranks and residual bits per layer, keys and values jointly, under an exact byte budget.',
-  },
-  {
-    n: '04',
-    title: 'Generate.',
-    body:
-      'Read compression stats from the session. Leave the with block, or call disable(), to restore the model exactly.',
-  },
-];
+export type Step = { title: string; body: string; code: string; language: string };
 
-export type MemoryRow = { name: string; achieved: string; size: string };
-export type SpeedRow = { name: string; compress: string; decompress: string };
-export type FidelityRow = { name: string; kerr: string; verr: string; ratio: string };
-
-export const memoryBenchmark = {
-  title: 'Memory',
-  method: 'JoLT · Flash · Low',
-  rows: [
-    { name: 'Pass', achieved: '1.00×', size: '786 KB' },
-    { name: 'Int4', achieved: '3.99×', size: '197 KB' },
-    { name: 'JoLT 4×', achieved: '4.02×', size: '196 KB' },
-    { name: 'JoLT 8×', achieved: '8.08×', size: '97 KB' },
-  ] satisfies MemoryRow[],
-  note: 'GPT-2 small layer 0, K+V, 12 × 256 × 64, float16 (results/memory.json).',
-};
-
-export const speedBenchmark = {
-  title: 'Speed',
-  method: 'compress / decompress',
-  rows: [
-    { name: 'JoLT 4×', compress: '218.6 ms', decompress: '1.97 ms' },
-    { name: 'Flash 4×', compress: '182.1 ms', decompress: '2.09 ms' },
-    { name: 'Int4', compress: '17.5 ms', decompress: '1.21 ms' },
-    { name: 'Low 4×', compress: '7.0 ms', decompress: '0.38 ms' },
-  ] satisfies SpeedRow[],
-  note: 'GPT-2 layer 0, K+V, macOS Apple Silicon CPU, 6 threads, mean of 5 calls (results/speed.json).',
-};
-
-export const fidelityBenchmark = {
-  title: 'Fidelity',
-  method: 'K / V relative error',
-  rows: [
-    { name: 'JoLT L0', kerr: '0.058', verr: '0.236', ratio: '4.02×' },
-    { name: 'Int4 L0', kerr: '0.126', verr: '0.156', ratio: '3.99×' },
-    { name: 'JoLT L11', kerr: '0.153', verr: '0.140', ratio: '4.03×' },
-    { name: 'Int4 L11', kerr: '0.114', verr: '0.147', ratio: '3.99×' },
-    { name: 'Low L0', kerr: '0.455', verr: '0.627', ratio: '4.18×' },
-  ] satisfies FidelityRow[],
-  note: 'GPT-2 layers 0 and 11 near 4× (results/reconstruction.json). On layer 11, int4 has the lower combined error (0.131 vs 0.147).',
-};
-
-export const benchmarkEvidence = {
-  docsUrl: '?page=docs#benchmarks',
-  memoryCommand: 'kvfold benchmark --suite memory --kv tests/fixtures/kv/gpt2.safetensors --ratio 2 --ratio 4 --ratio 8',
-  speedCommand: 'kvfold benchmark --suite speed --kv tests/fixtures/kv/gpt2.safetensors --ratio 2 --ratio 4 --ratio 8',
-  fidelityCommand: 'kvfold benchmark --suite reconstruction --kv tests/fixtures/kv/gpt2.safetensors --ratio 2 --ratio 4 --ratio 8',
-} as const;
-
-export const integrations = [
+export const steps: Step[] = [
   {
-    name: 'Hugging Face',
-    description:
-      'Model-scoped cache hook for decoder-only causal LMs that use DynamicCache. Integration-tested on GPT-2.',
-    badge: 'validated CPU / MPS',
-  },
-  {
-    name: 'vLLM',
-    description:
-      'VllmBridge exports and imports compressed caches (safetensors plus a versioned sidecar, written atomically). Offload targets vLLM 0.19.x offloading.',
-    badge: 'API guarded · hardware pending',
-  },
-  {
-    name: 'Triton',
-    description:
-      'Optional fused Tucker reconstruction kernel. PyTorch einsum is the reference path everywhere else.',
-    badge: 'CUDA pending',
-  },
-];
-
-export const codeSnippets = {
-  install: `# Install from source while the package is pre-release
-git clone https://github.com/sachncs/kvcompress
+    title: 'Install',
+    body: 'Pre-release: install from source into a virtual environment.',
+    code: `git clone https://github.com/sachncs/kvcompress
 cd kvcompress
-python -m venv .venv
-source .venv/bin/activate
-python -m pip install --upgrade pip
-python -m pip install -e ".[dev,bench]"
-
-# Optional hardware / serving extras
-python -m pip install -e ".[triton]"   # CUDA/Triton path — pending hardware validation
-python -m pip install -e ".[vllm]"     # vLLM API path — execution validation pending`,
-  quickstart: `import torch
+python -m pip install -e ".[bench]"`,
+    language: 'bash',
+  },
+  {
+    title: 'Enable on a model',
+    body: 'One context manager wraps the model’s cache hook. No weights change; leaving the block restores the model.',
+    code: `import torch
 from transformers import AutoModelForCausalLM, AutoTokenizer
 from kvfold import Compression
 
@@ -239,69 +118,91 @@ tok = AutoTokenizer.from_pretrained("gpt2")
 model = AutoModelForCausalLM.from_pretrained("gpt2").eval()
 ids = tok("Hello, my name is", return_tensors="pt")
 
-# The cache is compressed transparently during generate().
-with Compression.enable(model, "flash", target_memory=0.25) as session, torch.no_grad():
-    out = model.generate(**ids, max_new_tokens=32, do_sample=False,
-                         pad_token_id=tok.eos_token_id)
-    print(session.stats.snapshot()["ratio"])
+with Compression.enable(model, "jolt", ratio=3.0) as session, torch.no_grad():
+    out = model.generate(**ids, max_new_tokens=32, do_sample=False)
+    print(session.stats.snapshot()["ratio"])`,
+    language: 'python',
+  },
+  {
+    title: 'Measure on your model',
+    body: 'Capture K/V from your own model and compare methods at equal memory before choosing.',
+    code: `kvfold capture --model gpt2 --layer 0 --layer 11 --output my_kv.safetensors
+kvfold benchmark --suite reconstruction --kv my_kv.safetensors \\
+    --method jolt --method int4 --method int2 --ratio 4 --ratio 8`,
+    language: 'bash',
+  },
+];
 
-print(tok.decode(out[0]))   # leaving the block restored the model`,
-  methods: `from kvfold import Compressor
+export type Status = { name: string; state: 'verified' | 'pending'; body: string };
 
-Compressor.create("jolt", ratio=3.0)
-Compressor.create("flash", ratio=2.5)
-Compressor.create("low", ratio=4.0)        # or rank=16
-Compressor.create("int4", per_channel=True)
-Compressor.create("fp8", variant="e5m2")
-Compressor.create("pass")`,
-} as const;
+export const status: Status[] = [
+  {
+    name: 'Hugging Face Transformers',
+    state: 'verified',
+    body: 'Decoder-only causal LMs using DynamicCache. Generation is integration-tested on GPT-2, on CPU and Apple MPS.',
+  },
+  {
+    name: 'Measured quality',
+    state: 'verified',
+    body: 'Reconstruction error and WikiText-2 perplexity on GPT-2 small and TinyLlama 1.1B, committed with provenance.',
+  },
+  {
+    name: 'vLLM',
+    state: 'pending',
+    body: 'Export and import of compressed caches work without vLLM; the offload handler targets 0.19.x but has not run on real vLLM.',
+  },
+  {
+    name: 'CUDA and Triton kernel',
+    state: 'pending',
+    body: 'Optional fused Tucker reconstruction; PyTorch is the reference path. Waiting on an NVIDIA runner.',
+  },
+  {
+    name: 'Long contexts',
+    state: 'pending',
+    body: 'Measured at 256 to 512 tokens. JoLT recompresses the cache on update, so long generations are untested.',
+  },
+];
 
 export const faqs = [
   {
     q: 'Does it change the model?',
-    a: 'No weights are modified. kvfold wraps the model’s cache-preparation hook so only that model’s generation cache stores compressed payloads; disabling restores it exactly.',
+    a: 'No weights are modified. kvfold wraps the model’s cache-preparation hook, so only that model’s generation cache stores compressed payloads. Leaving the with block restores it exactly.',
   },
   {
-    q: 'Will my generation quality drop?',
-    a: 'It depends on method, ratio, model and workload. On captured GPT-2 K/V, JoLT near 4× has relative errors of about 0.05 to 0.26 per tensor, and at 2× int8 beats it. Perplexity has not been measured; validate on your own model before rollout.',
+    q: 'Should I use JoLT or a quantiser?',
+    a: 'If an integer quantiser sits at your ratio, use it: at equal memory int8 ties JoLT and int4 beats it on perplexity, even though JoLT has lower reconstruction error. Use JoLT for the ratios in between (3x, 6x) or when you need an exact byte budget.',
   },
   {
-    q: 'Does it work with vLLM?',
-    a: 'VllmBridge.export_kv / import_kv save and restore compressed caches without needing vLLM installed; the Offload handler targets vLLM 0.19.x. Real vLLM/CUDA execution has not been verified.',
+    q: 'Why compare at equal memory rather than at 4x?',
+    a: 'Quantisers carry per-channel scales, so int4 on float16 is 3.99x, not 4x, and JoLT at exactly 4x would have slightly less memory. Every comparison on this page gives JoLT the quantiser’s exact byte count.',
   },
   {
-    q: 'What models are supported?',
-    a: 'Decoder-only causal LMs with the supported model-scoped cache hook. GPT-2 is validated locally; broader model, long-context, and CUDA coverage remain release gates.',
+    q: 'Which models are supported?',
+    a: 'Decoder-only causal LMs whose cache goes through DynamicCache. GPT-2 is integration-tested and TinyLlama is measured; broader model, long-context and CUDA coverage are still open.',
   },
   {
     q: 'Is this the official paper code?',
-    a: 'No. kvfold is an independent Python re-implementation of the algorithm by sachin. The theoretical results belong to the paper’s authors; cite the paper, not this repo.',
+    a: 'No. kvfold is an independent re-implementation. The algorithm and theory belong to the paper’s authors; cite the paper, not this repository.',
   },
 ];
 
 export const footerLinks = {
   product: [
+    { label: 'Results', href: '?page=home#results' },
     { label: 'Methods', href: '?page=home#methods' },
-    { label: 'How it works', href: '?page=home#how' },
-    { label: 'Benchmarks', href: '?page=home#benchmarks' },
-    { label: 'Integrations', href: '?page=home#integrations' },
+    { label: 'Quickstart', href: '?page=home#quickstart' },
+    { label: 'Status', href: '?page=home#status' },
   ],
   resources: [
     { label: 'Documentation', href: '?page=docs' },
     { label: 'Developer onboarding', href: '?page=onboarding' },
-    { label: 'API reference', href: '?page=docs#api' },
     { label: 'Examples', href: '?page=examples' },
+    { label: 'Paper on arXiv', href: 'https://arxiv.org/abs/2607.12550' },
   ],
   community: [
     { label: 'GitHub', href: 'https://github.com/sachncs/kvcompress' },
     { label: 'Issues', href: 'https://github.com/sachncs/kvcompress/issues' },
-    { label: 'Discussions', href: 'https://github.com/sachncs/kvcompress/discussions' },
     { label: 'Release notes', href: 'https://github.com/sachncs/kvcompress/releases' },
-  ],
-  legal: [
     { label: 'License (Apache-2.0)', href: 'https://github.com/sachncs/kvcompress/blob/master/LICENSE' },
-    { label: 'Security', href: '?page=onboarding#security' },
-    { label: 'Code of Conduct', href: 'https://github.com/sachncs/kvcompress/community' },
-    { label: 'Contributing', href: '?page=onboarding#contributing' },
   ],
 } as const;

@@ -32,7 +32,7 @@ export function ThemeToggle() {
       type="button"
       onClick={toggle}
       aria-label={`Switch to ${theme === 'dark' ? 'light' : 'dark'} theme`}
-      className="inline-flex h-9 w-9 items-center justify-center rounded-full text-ink-400 ring-1 ring-white/10 transition-all duration-300 hover:text-ink-50 hover:ring-white/20 dark:text-ink-400 dark:ring-white/10 dark:hover:text-ink-50 light:text-ink-700 light:ring-ink-900/10 light:hover:text-ink-900 light:hover:ring-ink-900/20"
+      className="inline-flex h-9 w-9 items-center justify-center rounded-full text-muted ring-1 ring-line transition-colors hover:bg-raised hover:text-fg"
     >
       {theme === 'dark' ? <SunIcon /> : <MoonIcon />}
     </button>
@@ -45,10 +45,11 @@ export function GitHubButton() {
       href="https://github.com/sachncs/kvcompress"
       target="_blank"
       rel="noreferrer"
-      className="inline-flex h-9 items-center gap-2 rounded-full px-3 text-sm text-ink-300 ring-1 ring-white/10 transition-all duration-300 hover:bg-white/[0.04] hover:text-ink-50 hover:ring-white/20 light:text-ink-700 light:ring-ink-900/10 light:hover:bg-ink-900/[0.04] light:hover:text-ink-900 light:hover:ring-ink-900/20"
+      aria-label="kvfold on GitHub"
+      className="inline-flex h-9 items-center gap-2 rounded-full px-3 text-sm text-muted ring-1 ring-line transition-colors hover:bg-raised hover:text-fg"
     >
       <GithubIcon />
-      <span className="hidden sm:inline">Star</span>
+      <span className="hidden sm:inline" aria-hidden>GitHub</span>
     </a>
   );
 }

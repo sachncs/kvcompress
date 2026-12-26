@@ -1,27 +1,27 @@
 <!doctype html>
-<html lang="en" class="dark">
+<html lang="en">
   <head>
     <meta charset="UTF-8" />
     <link rel="icon" type="image/svg+xml" href="./favicon.svg" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
     <meta name="theme-color" content="#08090d" />
 
-    <title>kvfold — Universal plug-and-play KV cache compression</title>
+    <title>kvfold — KV cache compression with measured trade-offs</title>
     <meta
       name="description"
-      content="kvfold is a Python library that compresses the KV cache of any decoder-only LLM — JoLT, Flash, int4, fp8 — with one function call. Drop-in for Hugging Face and vLLM."
+      content="kvfold compresses the KV cache of decoder-only LLMs in Hugging Face Transformers, with JoLT, integer and FP8 quantisation behind one interface, and publishes the error each costs on real models."
     />
     <meta name="author" content="sachin" />
     <script>
       (() => {
         const stored = localStorage.getItem('kvfold-theme');
         const theme = stored || (matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark');
-        document.documentElement.className = theme;
+        document.documentElement.className = theme === 'light' ? 'light' : '';
       })();
     </script>
 
     <meta property="og:type" content="website" />
-    <meta property="og:title" content="kvfold — Universal plug-and-play KV cache compression" />
+    <meta property="og:title" content="kvfold — KV cache compression with measured trade-offs" />
     <meta
       property="og:description"
       content="Compress decoder-only LLM KV caches without retraining, with quality and memory trade-offs you can measure on your workload."
@@ -29,20 +29,20 @@
     <meta property="og:image" content="./og.svg" />
 
     <meta name="twitter:card" content="summary_large_image" />
-    <meta name="twitter:title" content="kvfold — Universal plug-and-play KV cache compression" />
+    <meta name="twitter:title" content="kvfold — KV cache compression with measured trade-offs" />
     <meta
       name="twitter:description"
-      content="One function call. JoLT, Flash, int4, fp8 — all major compression strategies in a single, unified interface."
+      content="JoLT, integer and FP8 KV cache compression behind one interface, compared at equal memory on real models."
     />
 
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link
       rel="stylesheet"
-      href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800&family=Instrument+Serif:ital@0;1&family=JetBrains+Mono:wght@400;500&display=swap"
+      href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap"
     />
   </head>
-  <body class="bg-ink-50 text-ink-900 antialiased dark:bg-ink-950 dark:text-ink-50">
+  <body class="antialiased">
     <div id="root"></div>
     <script type="module" src="/src/main.tsx"></script>
   </body>

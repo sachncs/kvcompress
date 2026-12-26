@@ -4,11 +4,13 @@ test('desktop navigation and FAQ are accessible', async ({ page }) => {
   await page.goto('/');
   await expect(page).toHaveTitle(/kvfold/i);
   await expect(page.getByRole('link', { name: /kvfold home/i })).toBeVisible();
+  await expect(page.getByRole('link', { name: /kvfold on github/i })).toBeVisible();
 
-  const faqButton = page.getByRole('button', { name: /will my generation quality drop/i });
-  await expect(faqButton).toHaveAttribute('aria-controls', /faq-answer-/);
-  await faqButton.click();
-  await expect(faqButton).toHaveAttribute('aria-expanded', 'true');
+  const question = page.locator('#faq summary', { hasText: /should i use jolt or a quantiser/i });
+  const answer = question.locator('xpath=..');
+  await expect(answer).not.toHaveAttribute('open', '');
+  await question.click();
+  await expect(answer).toHaveAttribute('open', '');
 });
 
 test('mobile navigation opens and closes', async ({ page }) => {
@@ -17,7 +19,7 @@ test('mobile navigation opens and closes', async ({ page }) => {
   const menu = page.getByRole('button', { name: /open navigation menu/i });
   await menu.click();
   await expect(page.getByRole('button', { name: /close navigation menu/i })).toBeVisible();
-  await page.getByRole('navigation').getByRole('link', { name: 'Methods' }).click();
+  await page.getByRole('navigation', { name: 'Mobile' }).getByRole('link', { name: 'Methods' }).click();
   await expect(page.getByRole('button', { name: /open navigation menu/i })).toBeVisible();
 });
 
@@ -29,16 +31,23 @@ test('theme toggle updates the document theme', async ({ page }) => {
   await expect.poll(() => page.locator('html').getAttribute('class')).not.toBe(before);
 });
 
-test('documentation and benchmark evidence stay on the product site', async ({ page }) => {
+test('documentation stays on the product site', async ({ page }) => {
   await page.goto('/');
-  const docs = page.getByRole('navigation').getByRole('link', { name: 'Docs' });
+  const docs = page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: 'Docs' });
   await expect(docs).not.toHaveAttribute('target', '_blank');
   await expect(docs).toHaveAttribute('href', /page=docs/);
-  await page.getByText('View values and reproduction commands').click();
-  await expect(page.getByRole('link', { name: /full benchmark protocol/i })).toHaveAttribute(
-    'href',
-    /page=docs/,
-  );
+});
+
+test('results switch model and offer a table view of the chart', async ({ page }) => {
+  await page.goto('/');
+  const results = page.locator('#results');
+  await expect(results.getByRole('img', { name: /GPT-2 small/ })).toBeVisible();
+  await results.getByRole('radio', { name: 'TinyLlama 1.1B' }).click();
+  await expect(results.getByRole('radio', { name: 'TinyLlama 1.1B' })).toHaveAttribute('aria-checked', 'true');
+  await expect(results.getByRole('img', { name: /TinyLlama 1\.1B/ })).toBeVisible();
+  await results.getByRole('button', { name: 'Show as table' }).click();
+  await expect(results.getByRole('cell', { name: 'jolt=int2' })).toBeVisible();
+  await expect(results.getByRole('table', { name: /perplexity/i })).toBeVisible();
 });
 
 test('standalone documentation and onboarding pages render', async ({ page }) => {

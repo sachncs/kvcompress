@@ -31,6 +31,20 @@ const config: Config = {
         ],
       },
       colors: {
+        // Semantic tokens: values live in index.css and switch with the theme
+        // class, so components never need a `light:` twin.
+        canvas: 'var(--canvas)',
+        surface: 'var(--surface)',
+        raised: 'var(--raised)',
+        line: 'var(--line)',
+        fg: 'var(--fg)',
+        muted: 'var(--muted)',
+        subtle: 'var(--subtle)',
+        brand: 'var(--brand)',
+        'brand-fg': 'var(--brand-fg)',
+        'on-brand': 'var(--on-brand)',
+        good: 'var(--good)',
+        warn: 'var(--warn)',
         ink: {
           50: '#f7f7f8',
           100: '#eeeef1',
