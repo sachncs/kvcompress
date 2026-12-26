@@ -8,8 +8,8 @@
     "platform": "macOS-26.7.6-arm64-arm-64bit",
     "cuda": null,
     "threads": 6,
-    "git_commit": "fb649d6375e71187c70713d011bc1ef0c567a076",
-    "created": "2026-12-26T15:12:50+00:00",
+    "git_commit": "1c0a390de639c39ac953b17ca7d716ad29461896",
+    "created": "2026-12-26T16:15:16+00:00",
     "extra": {
       "benchmark": "memory"
     }
@@ -66,9 +66,9 @@
       "method": "jolt",
       "ratio_target": 2.0,
       "bytes_original": 786432,
-      "bytes_compressed": 391688,
-      "bytes_resident": 391688,
-      "ratio_achieved": 2.007802128224505
+      "bytes_compressed": 393192,
+      "bytes_resident": 393192,
+      "ratio_achieved": 2.0001220777635353
     },
     {
       "sample": "gpt2/layer0",
@@ -76,9 +76,9 @@
       "method": "flash",
       "ratio_target": 2.0,
       "bytes_original": 786432,
-      "bytes_compressed": 391688,
-      "bytes_resident": 391688,
-      "ratio_achieved": 2.007802128224505
+      "bytes_compressed": 393192,
+      "bytes_resident": 393192,
+      "ratio_achieved": 2.0001220777635353
     },
     {
       "sample": "gpt2/layer0",
@@ -146,9 +146,9 @@
       "method": "jolt",
       "ratio_target": 4.0,
       "bytes_original": 786432,
-      "bytes_compressed": 195624,
-      "bytes_resident": 195624,
-      "ratio_achieved": 4.020120230646547
+      "bytes_compressed": 196328,
+      "bytes_resident": 196328,
+      "ratio_achieved": 4.00570473900819
     },
     {
       "sample": "gpt2/layer0",
@@ -156,9 +156,9 @@
       "method": "flash",
       "ratio_target": 4.0,
       "bytes_original": 786432,
-      "bytes_compressed": 195624,
-      "bytes_resident": 195624,
-      "ratio_achieved": 4.020120230646547
+      "bytes_compressed": 196328,
+      "bytes_resident": 196328,
+      "ratio_achieved": 4.00570473900819
     },
     {
       "sample": "gpt2/layer0",
@@ -216,9 +216,9 @@
       "method": "jolt",
       "ratio_target": 2.0,
       "bytes_original": 786432,
-      "bytes_compressed": 393128,
-      "bytes_resident": 393128,
-      "ratio_achieved": 2.0004476913371727
+      "bytes_compressed": 387588,
+      "bytes_resident": 387588,
+      "ratio_achieved": 2.02904114678473
     },
     {
       "sample": "gpt2/layer5",
@@ -226,9 +226,9 @@
       "method": "flash",
       "ratio_target": 2.0,
       "bytes_original": 786432,
-      "bytes_compressed": 393128,
-      "bytes_resident": 393128,
-      "ratio_achieved": 2.0004476913371727
+      "bytes_compressed": 387588,
+      "bytes_resident": 387588,
+      "ratio_achieved": 2.02904114678473
     },
     {
       "sample": "gpt2/layer5",
@@ -296,9 +296,9 @@
       "method": "jolt",
       "ratio_target": 4.0,
       "bytes_original": 786432,
-      "bytes_compressed": 195784,
-      "bytes_resident": 195784,
-      "ratio_achieved": 4.016834879254689
+      "bytes_compressed": 196072,
+      "bytes_resident": 196072,
+      "ratio_achieved": 4.010934758660084
     },
     {
       "sample": "gpt2/layer5",
@@ -306,9 +306,9 @@
       "method": "flash",
       "ratio_target": 4.0,
       "bytes_original": 786432,
-      "bytes_compressed": 195784,
-      "bytes_resident": 195784,
-      "ratio_achieved": 4.016834879254689
+      "bytes_compressed": 196072,
+      "bytes_resident": 196072,
+      "ratio_achieved": 4.010934758660084
     },
     {
       "sample": "gpt2/layer5",
@@ -446,9 +446,9 @@
       "method": "jolt",
       "ratio_target": 4.0,
       "bytes_original": 786432,
-      "bytes_compressed": 195076,
-      "bytes_resident": 195076,
-      "ratio_achieved": 4.031413397855195
+      "bytes_compressed": 196072,
+      "bytes_resident": 196072,
+      "ratio_achieved": 4.010934758660084
     },
     {
       "sample": "gpt2/layer11",
@@ -456,9 +456,9 @@
       "method": "flash",
       "ratio_target": 4.0,
       "bytes_original": 786432,
-      "bytes_compressed": 195076,
-      "bytes_resident": 195076,
-      "ratio_achieved": 4.031413397855195
+      "bytes_compressed": 196072,
+      "bytes_resident": 196072,
+      "ratio_achieved": 4.010934758660084
     },
     {
       "sample": "gpt2/layer11",

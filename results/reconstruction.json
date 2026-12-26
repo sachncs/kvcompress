@@ -8,8 +8,8 @@
     "platform": "macOS-26.7.6-arm64-arm-64bit",
     "cuda": null,
     "threads": 6,
-    "git_commit": "fb649d6375e71187c70713d011bc1ef0c567a076",
-    "created": "2026-12-26T15:13:24+00:00",
+    "git_commit": "1c0a390de639c39ac953b17ca7d716ad29461896",
+    "created": "2026-12-26T16:15:33+00:00",
     "extra": {
       "benchmark": "reconstruction"
     }
@@ -54,21 +54,21 @@
       "sample": "gpt2/layer0",
       "label": "jolt@2x",
       "method": "jolt",
-      "rel_err_k": 0.005195395920417725,
-      "rel_err_v": 0.05267547386029378,
-      "bytes_k": 219396,
-      "bytes_v": 172292,
-      "ratio_achieved": 2.007802128224505
+      "rel_err_k": 0.03317145536899788,
+      "rel_err_v": 0.007891079545160174,
+      "bytes_k": 190724,
+      "bytes_v": 202468,
+      "ratio_achieved": 2.0001220777635353
     },
     {
       "sample": "gpt2/layer0",
       "label": "flash@2x",
       "method": "flash",
-      "rel_err_k": 0.005191264950931373,
-      "rel_err_v": 0.05302354697738397,
-      "bytes_k": 219396,
-      "bytes_v": 172292,
-      "ratio_achieved": 2.007802128224505
+      "rel_err_k": 0.03317145536899788,
+      "rel_err_v": 0.007890432941515136,
+      "bytes_k": 190724,
+      "bytes_v": 202468,
+      "ratio_achieved": 2.0001220777635353
     },
     {
       "sample": "gpt2/layer0",
@@ -134,21 +134,21 @@
       "sample": "gpt2/layer0",
       "label": "jolt@4x",
       "method": "jolt",
-      "rel_err_k": 0.058138396716531884,
-      "rel_err_v": 0.2356798441318908,
-      "bytes_k": 127236,
-      "bytes_v": 68388,
-      "ratio_achieved": 4.020120230646547
+      "rel_err_k": 0.15874240737018608,
+      "rel_err_v": 0.08375873309561525,
+      "bytes_k": 82180,
+      "bytes_v": 114148,
+      "ratio_achieved": 4.00570473900819
     },
     {
       "sample": "gpt2/layer0",
       "label": "flash@4x",
       "method": "flash",
-      "rel_err_k": 0.058142355805516764,
-      "rel_err_v": 0.2356846041061416,
-      "bytes_k": 127236,
-      "bytes_v": 68388,
-      "ratio_achieved": 4.020120230646547
+      "rel_err_k": 0.1587539369845038,
+      "rel_err_v": 0.08376489353848067,
+      "bytes_k": 82180,
+      "bytes_v": 114148,
+      "ratio_achieved": 4.00570473900819
     },
     {
       "sample": "gpt2/layer0",
@@ -164,20 +164,20 @@
       "sample": "gpt2/layer0",
       "label": "jolt@8x",
       "method": "jolt",
-      "rel_err_k": 0.16107623584389597,
-      "rel_err_v": 0.5850636541318519,
-      "bytes_k": 80132,
-      "bytes_v": 17220,
+      "rel_err_k": 0.3341430215136169,
+      "rel_err_v": 0.24170226393441985,
+      "bytes_k": 30724,
+      "bytes_v": 66628,
       "ratio_achieved": 8.078231572027283
     },
     {
       "sample": "gpt2/layer0",
       "label": "flash@8x",
       "method": "flash",
-      "rel_err_k": 0.1608252410177144,
-      "rel_err_v": 0.5850714902799383,
-      "bytes_k": 80132,
-      "bytes_v": 17220,
+      "rel_err_k": 0.3345261866079804,
+      "rel_err_v": 0.24173861135684524,
+      "bytes_k": 30724,
+      "bytes_v": 66628,
       "ratio_achieved": 8.078231572027283
     },
     {
@@ -194,21 +194,21 @@
       "sample": "gpt2/layer5",
       "label": "jolt@2x",
       "method": "jolt",
-      "rel_err_k": 0.004742366638959177,
-      "rel_err_v": 0.059849872891113806,
-      "bytes_k": 202404,
-      "bytes_v": 190724,
-      "ratio_achieved": 2.0004476913371727
+      "rel_err_k": 0.02823018633424178,
+      "rel_err_v": 0.00969625294056642,
+      "bytes_k": 190724,
+      "bytes_v": 196864,
+      "ratio_achieved": 2.02904114678473
     },
     {
       "sample": "gpt2/layer5",
       "label": "flash@2x",
       "method": "flash",
-      "rel_err_k": 0.004743804476868583,
-      "rel_err_v": 0.059849872891113806,
-      "bytes_k": 202404,
-      "bytes_v": 190724,
-      "ratio_achieved": 2.0004476913371727
+      "rel_err_k": 0.02823018633424178,
+      "rel_err_v": 0.00969625294056642,
+      "bytes_k": 190724,
+      "bytes_v": 196864,
+      "ratio_achieved": 2.02904114678473
     },
     {
       "sample": "gpt2/layer5",
@@ -274,21 +274,21 @@
       "sample": "gpt2/layer5",
       "label": "jolt@4x",
       "method": "jolt",
-      "rel_err_k": 0.05451376451184997,
-      "rel_err_v": 0.25795751599695427,
-      "bytes_k": 113604,
-      "bytes_v": 82180,
-      "ratio_achieved": 4.016834879254689
+      "rel_err_k": 0.1280161454808555,
+      "rel_err_v": 0.10502344077397845,
+      "bytes_k": 86276,
+      "bytes_v": 109796,
+      "ratio_achieved": 4.010934758660084
     },
     {
       "sample": "gpt2/layer5",
       "label": "flash@4x",
       "method": "flash",
-      "rel_err_k": 0.054506366388089915,
-      "rel_err_v": 0.25819010742496024,
-      "bytes_k": 113604,
-      "bytes_v": 82180,
-      "ratio_achieved": 4.016834879254689
+      "rel_err_k": 0.128448381993693,
+      "rel_err_v": 0.104995419694598,
+      "bytes_k": 86276,
+      "bytes_v": 109796,
+      "ratio_achieved": 4.010934758660084
     },
     {
       "sample": "gpt2/layer5",
@@ -304,20 +304,20 @@
       "sample": "gpt2/layer5",
       "label": "jolt@8x",
       "method": "jolt",
-      "rel_err_k": 0.16207243043935748,
-      "rel_err_v": 0.6790369576156589,
-      "bytes_k": 65796,
-      "bytes_v": 30724,
+      "rel_err_k": 0.34535538462207305,
+      "rel_err_v": 0.30778106554259865,
+      "bytes_k": 32772,
+      "bytes_v": 63748,
       "ratio_achieved": 8.147865727310402
     },
     {
       "sample": "gpt2/layer5",
       "label": "flash@8x",
       "method": "flash",
-      "rel_err_k": 0.16209711555347286,
-      "rel_err_v": 0.679872131650795,
-      "bytes_k": 65796,
-      "bytes_v": 30724,
+      "rel_err_k": 0.3458867321150996,
+      "rel_err_v": 0.30782369710921276,
+      "bytes_k": 32772,
+      "bytes_v": 63748,
       "ratio_achieved": 8.147865727310402
     },
     {
@@ -414,21 +414,21 @@
       "sample": "gpt2/layer11",
       "label": "jolt@4x",
       "method": "jolt",
-      "rel_err_k": 0.15289214130492237,
-      "rel_err_v": 0.14045664304624966,
-      "bytes_k": 96516,
-      "bytes_v": 98560,
-      "ratio_achieved": 4.031413397855195
+      "rel_err_k": 0.16899938202860226,
+      "rel_err_v": 0.13382609826384945,
+      "bytes_k": 86276,
+      "bytes_v": 109796,
+      "ratio_achieved": 4.010934758660084
     },
     {
       "sample": "gpt2/layer11",
       "label": "flash@4x",
       "method": "flash",
-      "rel_err_k": 0.153186026518777,
-      "rel_err_v": 0.14045664304624966,
-      "bytes_k": 96516,
-      "bytes_v": 98560,
-      "ratio_achieved": 4.031413397855195
+      "rel_err_k": 0.16908768796346438,
+      "rel_err_v": 0.133895021178537,
+      "bytes_k": 86276,
+      "bytes_v": 109796,
+      "ratio_achieved": 4.010934758660084
     },
     {
       "sample": "gpt2/layer11",
