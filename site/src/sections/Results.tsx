@@ -72,24 +72,73 @@ function EqualMemory({ model, layer }: { model: ModelId; layer: string }) {
   );
 }
 
+function SinkSwitch({ value, onChange }: { value: boolean; onChange: (sinks: boolean) => void }) {
+  const options = [
+    { sinks: true, label: 'Sinks stored exactly' },
+    { sinks: false, label: 'Paper setting' },
+  ];
+  return (
+    <div role="radiogroup" aria-label="Sink tokens" className="inline-flex rounded-full bg-raised p-1 ring-1 ring-line">
+      {options.map((o) => (
+        <button
+          key={o.label}
+          type="button"
+          role="radio"
+          aria-checked={value === o.sinks}
+          onClick={() => onChange(o.sinks)}
+          className={`rounded-full px-3 py-1 text-xs font-medium transition-colors ${
+            value === o.sinks ? 'bg-surface text-fg shadow-sm ring-1 ring-line' : 'text-muted hover:text-fg'
+          }`}
+        >
+          {o.label}
+        </button>
+      ))}
+    </div>
+  );
+}
+
+function sinkSummary(): string {
+  const int2 = perplexity.sinkEffect('tinyllama', 'int2');
+  const int4 = perplexity.sinkEffect('tinyllama', 'int4');
+  if (!int2 || !int4) return '';
+  return `On TinyLlama, int4 goes from ${int4.without.perplexity.toFixed(2)} to ${int4.with.perplexity.toFixed(2)} and int2 from ${Math.round(int2.without.perplexity)} to ${int2.with.perplexity.toFixed(2)}.`;
+}
+
+const PERPLEXITY_NOTE = {
+  sinks: `kvfold's default, beyond the paper: the few tokens per layer whose values are tiny but take most of the attention are stored exactly, and the rest is compressed. ${sinkSummary()} The ratios include the sink bytes. JoLT ties int8 but still trails int4 and int2 at their own memory: lower reconstruction error is not lower perplexity.`,
+  paper: 'Sink tokens compressed like every other token, as in the paper. Low-bit codes destroy them, and with them the model: compare the sinks setting.',
+};
+
+function formatPerplexity(value: number): string {
+  return value >= 1000 ? Math.round(value).toLocaleString('en') : value.toFixed(2);
+}
+
 function Perplexity() {
+  const [sinks, setSinks] = useState(true);
   const names: Record<string, string> = { gpt2: 'GPT-2 small', tinyllama: 'TinyLlama 1.1B' };
-  const tables = perplexity.models.map((m) => ({ model: m, ...perplexity.table(m) }));
-  const ratios = tables[0]?.pairs.map((p) => p.quantiser.method) ?? [];
+  const tables = perplexity.models.map((m) => ({ model: m, ...perplexity.table(m, sinks) }));
+  const quantisers = tables[0]?.pairs.map((p) => p.quantiser.method) ?? [];
   return (
     <div className="surface p-5 sm:p-6">
-      <div className="flex flex-wrap items-baseline justify-between gap-2">
-        <h3 className="text-lg font-semibold tracking-tight">Perplexity at equal memory</h3>
-        <p className="text-xs text-subtle">
-          WikiText-2, {perplexity.parameters.chunks} × {perplexity.parameters.sequence_length} tokens, float32 cache
-        </p>
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h3 className="text-lg font-semibold tracking-tight">Perplexity at equal memory</h3>
+          <p className="mt-1 text-xs text-subtle">
+            WikiText-2, {perplexity.parameters.chunks} × {perplexity.parameters.sequence_length} tokens, float32
+            cache; JoLT gets each quantiser&rsquo;s exact bytes
+          </p>
+        </div>
+        <SinkSwitch value={sinks} onChange={setSinks} />
       </div>
       <div className="mt-4 overflow-x-auto">
         <table className="data-table min-w-[30rem]">
-          <caption className="sr-only">WikiText-2 perplexity, lower is better, each pair at equal memory</caption>
+          <caption className="sr-only">
+            WikiText-2 perplexity, lower is better, each pair at equal memory,{' '}
+            {sinks ? 'with attention-sink tokens stored exactly' : 'with sink tokens compressed'}
+          </caption>
           <thead>
             <tr>
-              <th scope="col">Memory</th>
+              <th scope="col">Pair</th>
               <th scope="col">Method</th>
               {tables.map((t) => (
                 <th key={t.model} scope="col" className="num">
@@ -106,12 +155,12 @@ function Perplexity() {
                 <td key={t.model} className="num">{t.baseline?.perplexity.toFixed(2)}</td>
               ))}
             </tr>
-            {ratios.map((quantiser) =>
+            {quantisers.map((quantiser) =>
               (['quantiser', 'jolt'] as const).map((side) => (
                 <tr key={`${quantiser}-${side}`}>
                   {side === 'quantiser' && (
                     <td rowSpan={2} className="text-muted">
-                      {(tables[0]!.pairs.find((p) => p.quantiser.method === quantiser)!.quantiser.ratio_achieved).toFixed(1)}x
+                      {quantiser}
                     </td>
                   )}
                   <td className="whitespace-nowrap">
@@ -123,13 +172,14 @@ function Perplexity() {
                   {tables.map((t) => {
                     const pair = t.pairs.find((p) => p.quantiser.method === quantiser);
                     if (!pair) return <td key={t.model} className="num">-</td>;
-                    const mine = side === 'jolt' ? pair.jolt.perplexity : pair.quantiser.perplexity;
-                    const other = side === 'jolt' ? pair.quantiser.perplexity : pair.jolt.perplexity;
-                    const best = mine < other;
+                    const row = side === 'jolt' ? pair.jolt : pair.quantiser;
+                    const other = side === 'jolt' ? pair.quantiser : pair.jolt;
+                    const best = Number(formatPerplexity(row.perplexity).replace(/,/g, '')) < Number(formatPerplexity(other.perplexity).replace(/,/g, ''));
                     return (
                       <td key={t.model} className={`num ${best ? 'font-semibold text-fg' : 'text-muted'}`}>
-                        {mine >= 1000 ? Math.round(mine).toLocaleString('en') : mine.toFixed(2)}
+                        {formatPerplexity(row.perplexity)}
                         {best && <span className="sr-only"> (lower)</span>}
+                        <span className="ml-2 text-[11px] font-normal text-subtle">{row.ratio_achieved.toFixed(2)}x</span>
                       </td>
                     );
                   })}
@@ -139,11 +189,7 @@ function Perplexity() {
           </tbody>
         </table>
       </div>
-      <p className="mt-4 text-sm leading-6 text-muted">
-        <strong className="font-medium text-fg">Lower reconstruction error is not lower perplexity.</strong>{' '}
-        At equal memory JoLT ties int8, loses to int4 on both models and beats int2 only on GPT-2.
-        When a quantiser exists at your ratio, prefer it; JoLT is for the ratios in between.
-      </p>
+      <p className="mt-4 text-sm leading-6 text-muted">{PERPLEXITY_NOTE[sinks ? 'sinks' : 'paper']}</p>
     </div>
   );
 }

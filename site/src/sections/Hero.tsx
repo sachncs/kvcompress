@@ -1,17 +1,17 @@
 import { CodePanel } from '../components/CodePanel';
 import { heroCode, site } from '../lib/content';
-import { matchedPairs } from '../lib/results';
+import { perplexity } from '../lib/results';
 
-function int2Advantage(): string {
-  const pair = matchedPairs('gpt2', 'mean').find((p) => p.quantiser === 'int2');
-  if (!pair) return '';
-  return `${Math.round((1 - pair.jolt.error / pair.baseline.error) * 100)}%`;
+function sinkFact(): string {
+  const effect = perplexity.sinkEffect('tinyllama', 'int2');
+  if (!effect) return '';
+  return `${Math.round(effect.without.perplexity)} → ${effect.with.perplexity.toFixed(1)}`;
 }
 
 export function Hero() {
   const facts = [
     { value: 'Any ratio', label: 'JoLT meets byte budgets no quantiser offers, such as 3x or 6x' },
-    { value: int2Advantage(), label: 'lower reconstruction error than int2 at equal memory (GPT-2, 8x)' },
+    { value: sinkFact(), label: 'TinyLlama int2 perplexity once attention-sink tokens are stored exactly' },
     { value: '0 weights', label: 'changed: kvfold wraps the cache hook and restores it on exit' },
   ];
   return (

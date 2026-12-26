@@ -132,6 +132,8 @@ export function matchedPairs(model: ModelId, layer: string): MatchedPair[] {
 export type PerplexityRow = {
   model: string;
   method: string;
+  /** Sink threshold the row ran with; null compresses sink tokens like the rest. */
+  sinks: number | null;
   ratio_achieved: number;
   perplexity: number;
 };
@@ -148,16 +150,27 @@ export const perplexity = {
   parameters: perplexityFile.parameters,
   commit: perplexityFile.provenance.git_commit.slice(0, 7),
   models: [...new Set(perplexityFile.results.map((r) => r.model))],
-  /** The uncompressed baseline, then (quantiser, JoLT at the quantiser's bytes) pairs. */
-  table(model: string) {
-    const rows = perplexityFile.results.filter((r) => r.model === model);
-    const baseline = rows.find((r) => r.method === 'none');
+  /**
+   * The uncompressed baseline, then (quantiser, JoLT at the quantiser's bytes) pairs,
+   * with sink tokens stored exactly (`sinks`) or compressed like the rest.
+   */
+  table(model: string, sinks: boolean) {
+    const all = perplexityFile.results.filter((r) => r.model === model);
+    const baseline = all.find((r) => r.method === 'none');
+    const rows = all.filter((r) => (r.sinks !== null) === sinks);
     const pairs = ['int8', 'int4', 'int2'].flatMap((quantiser) => {
       const reference = rows.find((r) => r.method === quantiser);
       const jolt = rows.find((r) => r.method === `jolt=${quantiser}`);
       return reference && jolt ? [{ quantiser: reference, jolt }] : [];
     });
     return { baseline, pairs };
+  },
+  /** Perplexity of `method` with and without sinks, for the before/after comparison. */
+  sinkEffect(model: string, method: string) {
+    const rows = perplexityFile.results.filter((r) => r.model === model && r.method === method);
+    const without = rows.find((r) => r.sinks === null);
+    const withSinks = rows.find((r) => r.sinks !== null);
+    return without && withSinks ? { without, with: withSinks } : null;
   },
 };
 

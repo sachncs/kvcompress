@@ -68,7 +68,7 @@ export const methods: Method[] = [
     label: 'Integer',
     rate: '2x · 4x · 8x',
     summary: 'Symmetric per-channel integer codes using all 2^b levels, with a clipping search at 2 and 4 bits.',
-    when: 'Whenever one sits at your ratio: best perplexity at 4x and 8x.',
+    when: 'Whenever one sits at your ratio: best perplexity at equal memory, with sinks stored exactly.',
     speedLabel: 'int4',
   },
   {
@@ -170,7 +170,11 @@ export const faqs = [
   },
   {
     q: 'Should I use JoLT or a quantiser?',
-    a: 'If an integer quantiser sits at your ratio, use it: at equal memory int8 ties JoLT and int4 beats it on perplexity, even though JoLT has lower reconstruction error. Use JoLT for the ratios in between (3x, 6x) or when you need an exact byte budget.',
+    a: 'If an integer quantiser sits at your ratio, use it: at equal memory int8 ties JoLT and int4 and int2 beat it on perplexity, even though JoLT has lower reconstruction error. Use JoLT for the ratios in between (3x, 6x) or when you need an exact byte budget.',
+  },
+  {
+    q: 'What are attention sinks, and why store them exactly?',
+    a: 'A few tokens per layer, such as the first token and some delimiters, take most of the attention while their value vectors are tiny. Any low-bit code gives them an error larger than the value itself, and attention amplifies it. kvfold finds them from the values alone and stores at most 2% of tokens exactly; it is on by default (sinks=0.2) and costs a few percent of memory. sinks=None reproduces the paper.',
   },
   {
     q: 'Why compare at equal memory rather than at 4x?',
