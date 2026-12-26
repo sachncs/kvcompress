@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import functools
 import logging
 import statistics
 import time
@@ -123,9 +124,9 @@ class SpeedBenchmark(KvBenchmark[SpeedResult]):
                 compressor = contender.compressor
                 key, value = contender.compress(sample)
                 compress = self.timer.measure(
-                    lambda c=compressor, s=sample: c.compress(s.key, s.value)
+                    functools.partial(compressor.compress, sample.key, sample.value)
                 )
-                restore = self.timer.measure(lambda c=compressor, k=key, v=value: c.restore(k, v))
+                restore = self.timer.measure(functools.partial(compressor.restore, key, value))
                 results.append(
                     SpeedResult(
                         sample=sample.name,

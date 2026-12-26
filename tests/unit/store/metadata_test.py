@@ -115,7 +115,6 @@ def test_meta_roundtrip_through_json() -> None:
     meta = Meta(
         method="flash",
         dtype="bfloat16",
-        bits_allowed=(0, 2, 4, 8),
         extras={"calibration": "default"},
     )
     meta.add_layer(cell(3, r_token=16, r_feature=8, bits=4, core_dtype="float16"))
@@ -164,4 +163,3 @@ def test_meta_empty_defaults() -> None:
     meta = Meta(method="jolt", dtype="float16")
     assert meta.layers == []
     assert meta.compression_ratio() == 1.0
-    assert meta.bits_allowed == (0, 2, 4, 8)

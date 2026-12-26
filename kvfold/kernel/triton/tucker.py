@@ -37,6 +37,7 @@ class TritonTucker:
         try:
             import triton  # noqa: F401
         except ImportError:
+            log.debug("Triton is not installed; the fused Tucker kernel is unavailable")
             return False
         return torch.cuda.is_available()
 

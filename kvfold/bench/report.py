@@ -2,10 +2,13 @@
 
 from __future__ import annotations
 
+import logging
 import sys
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any, TextIO
+
+log = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True)
@@ -67,6 +70,7 @@ class Reporter:
             columns: columns to render, in order.
             rows: mappings from column field to value.
         """
+        log.debug("rendering table %r: %d columns, %d rows", title, len(columns), len(rows))
         header = " ".join(column.heading() for column in columns)
         self.write(f"== {title} ==")
         self.write(header)

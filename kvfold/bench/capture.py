@@ -205,5 +205,6 @@ class KvCapture:
         try:
             import transformers
         except ImportError:
+            log.debug("transformers is not installed; provenance omits its version")
             return None
         return str(transformers.__version__)

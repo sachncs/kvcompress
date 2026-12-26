@@ -157,7 +157,8 @@ class Benchmark(abc.ABC, Generic[ResultT]):
 
     def row(self, result: ResultT) -> dict[str, Any]:
         """Return the flat mapping of ``result`` that :meth:`report` tabulates."""
-        return dataclasses.asdict(result)  # type: ignore[call-overload]
+        row: dict[str, Any] = dataclasses.asdict(result)  # type: ignore[call-overload]
+        return row
 
     def report(self, reporter: Reporter) -> None:
         """Write the results as a table."""
@@ -165,8 +166,12 @@ class Benchmark(abc.ABC, Generic[ResultT]):
         reporter.table(self.name, self.columns, rows)
 
     def plot(self, plotter: Plotter, path: str | Path) -> bool:
-        """Draw the results to ``path``; returns ``False`` if there is no chart."""
-        log.info("benchmark %s has no chart", self.name)
+        """Draw the results to ``path``; returns ``False`` if there is no chart.
+
+        The base benchmark has no chart, so ``plotter`` is never consulted.
+        """
+        del plotter
+        log.info("benchmark %s has no chart; not writing %s", self.name, path)
         return False
 
 

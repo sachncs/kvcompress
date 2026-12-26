@@ -166,8 +166,6 @@ class Meta:
         method: Compressor method name.
         dtype: Original tensor dtype, e.g. ``"torch.bfloat16"``.
         layers: Per-cell entries; the source of truth for ordering.
-        layer_groups: Number of layer groups used by the allocator.
-        bits_allowed: Residual bit-widths the allocator chose from.
         extras: Compressor-specific serialisable extras.
         index: ``(layer, kind) -> position in layers`` lookup, kept in sync
             by :meth:`add_layer` and :meth:`rebuild_index`.
@@ -178,8 +176,6 @@ class Meta:
     method: str
     dtype: str
     layers: list[LayerMeta] = field(default_factory=list)
-    layer_groups: int = 1
-    bits_allowed: tuple[int, ...] = (0, 2, 4, 8)
     extras: dict[str, Any] = field(default_factory=dict)
     index: dict[tuple[int, str], int] = field(
         default_factory=dict, init=False, repr=False, compare=False
@@ -262,8 +258,6 @@ class Meta:
             "method": self.method,
             "dtype": self.dtype,
             "layers": [entry.to_dict() for entry in self.layers],
-            "layer_groups": self.layer_groups,
-            "bits_allowed": list(self.bits_allowed),
             "extras": dict(self.extras),
         }
 
@@ -301,8 +295,6 @@ class Meta:
             method=str(method),
             dtype=str(dtype),
             layers=[LayerMeta.from_dict(x) for x in data.get("layers", [])],
-            layer_groups=int(data.get("layer_groups", 1)),
-            bits_allowed=tuple(data.get("bits_allowed", (0, 2, 4, 8))),
             extras=dict(data.get("extras", {})),
         )
         log.debug("loaded metadata method=%s cells=%d", meta.method, len(meta.layers))
