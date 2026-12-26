@@ -46,7 +46,7 @@ __all__ = ["DTYPE_BYTES", "FORMAT_VERSION", "Compressor", "Family", "Payload", "
 log = logging.getLogger(__name__)
 
 
-FORMAT_VERSION = 2
+FORMAT_VERSION = 3
 """Version of the payload layout. Bump whenever stored tensors change meaning."""
 
 

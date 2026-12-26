@@ -50,6 +50,7 @@ __all__ = [
     "Plan",
     "QuantisationNoise",
     "RankGrid",
+    "Rotation",
     "Spectrum",
 ]
 
@@ -300,6 +301,26 @@ class RankGrid:
 
 
 @dataclass(frozen=True)
+class Rotation:
+    """Measured choice of rotating before quantising, per regime and width.
+
+    Attributes:
+        raw: choice when coding the tensor itself (rank ``(0, 0)``), by width.
+        residual: choice when coding a Tucker residual, by width.
+
+    Widths missing from a table rotate.
+    """
+
+    raw: dict[int, bool] = field(default_factory=dict)
+    residual: dict[int, bool] = field(default_factory=dict)
+
+    def applies(self, pick: Pick) -> bool:
+        """Whether to rotate when encoding ``pick``."""
+        table = self.raw if pick.r_token == 0 else self.residual
+        return table.get(pick.bits, True)
+
+
+@dataclass(frozen=True)
 class Cell:
     """One allocation target: a layer's keys or values.
 
@@ -310,6 +331,8 @@ class Cell:
         bits: residual widths this cell may use.
         noise: noise measured on this cell; the allocator's shared model
             when ``None``.
+        rotation: whether the residual codec rotates, as measured on this
+            cell; does not change bytes, only which codec settings encode.
 
     Allocators minimise the sum of per-cell *relative* errors: every cell
     counts equally whatever its norm. Weighting by ``‖X‖²`` instead starves
@@ -322,6 +345,7 @@ class Cell:
     spectrum: Spectrum | None = None
     bits: tuple[int, ...] = (0, 2, 4, 8)
     noise: QuantisationNoise | None = None
+    rotation: Rotation = field(default_factory=Rotation)
 
 
 @dataclass(frozen=True)

@@ -36,6 +36,7 @@ from kvfold.core.budget import (
     CostModel,
     Pick,
     QuantisationNoise,
+    Rotation,
     Spectrum,
 )
 from kvfold.core.jl import Distribution, ProjectionCache
@@ -150,8 +151,8 @@ class Jolt(Compressor):
             self.calibrations[features] = noise
         return noise
 
-    def codec(self, bits: int, kind: str) -> ResidualCodec:
-        """Residual codec for one side at ``bits``."""
+    def codec(self, bits: int, kind: str, rotate: bool = True) -> ResidualCodec:
+        """Residual codec for one side at ``bits``, rotating if ``rotate``."""
         return ResidualCodec(
             bits=bits,
             seed=self.cell_seed(kind),
@@ -159,6 +160,7 @@ class Jolt(Compressor):
             symmetric=self.symmetric,
             per_channel=self.per_channel,
             group_size=self.group_size,
+            rotate=rotate,
             projections=self.projections,
         )
 
@@ -166,7 +168,9 @@ class Jolt(Compressor):
         """Independent rotation seed per side: keys even, values odd."""
         return 2 * self.seed + (0 if kind == "key" else 1)
 
-    def calibrate(self, x: torch.Tensor, kind: str, spectrum: Spectrum) -> QuantisationNoise:
+    def calibrate(
+        self, x: torch.Tensor, kind: str, spectrum: Spectrum
+    ) -> tuple[QuantisationNoise, Rotation]:
         """Measure this cell's quantisation noise with the real residual codec.
 
         ``raw`` noise comes from coding ``x`` itself and casting back to its
@@ -176,6 +180,14 @@ class Jolt(Compressor):
         than Gaussian data. The pilot is placed at ``spectrum``'s predicted
         truncation for its ranks, the axis :meth:`QuantisationNoise.of`
         interpolates along.
+
+        Every width is coded with and without rotation, and the lower error
+        is kept for each regime. Rotation costs no bytes, so rank ``(0, 0)``
+        is then at least as accurate as plain per-channel integer
+        quantisation at the same size.
+
+        Returns:
+            The measured noise and the rotation choices it was measured with.
         """
         heads, tokens, features = (int(size) for size in x.shape)
         shape = (heads, tokens, features)
@@ -186,28 +198,60 @@ class Jolt(Compressor):
         residual = source - PartialTucker.reconstruct(pilot, shape)
         raw: dict[int, tuple[torch.Tensor, torch.Tensor]] = {}
         truncated: dict[int, tuple[torch.Tensor, torch.Tensor]] = {}
+        rotation = Rotation()
         for width in self.bits:
             if width == 0:
                 continue
-            codec = self.codec(width, kind)
-            raw[width] = (x, codec.decode(codec.encode(source), shape).to(x.dtype))
-            truncated[width] = (residual, codec.decode(codec.encode(residual), shape))
+            raw[width], rotation.raw[width] = self.best_coding(x, source, width, kind)
+            truncated[width], rotation.residual[width] = self.best_coding(
+                residual, residual, width, kind
+            )
         ranks = pilot.core.shape
         at = spectrum.truncation_error(torch.tensor([ranks[1]]), torch.tensor([ranks[2]]))
-        return QuantisationNoise.measure(raw, truncated, pilot=float(at[0]))
+        noise = QuantisationNoise.measure(raw, truncated, pilot=float(at[0]))
+        log.debug("jolt %s rotation raw=%s residual=%s", kind, rotation.raw, rotation.residual)
+        return noise, rotation
+
+    def best_coding(
+        self, target: torch.Tensor, source: torch.Tensor, width: int, kind: str
+    ) -> tuple[tuple[torch.Tensor, torch.Tensor], bool]:
+        """Code ``source`` at ``width`` with and without rotation; keep the better.
+
+        Args:
+            target: what the reconstruction is compared with; its dtype is
+                the one the reconstruction is cast back to.
+            source: float32 tensor to code.
+            width: residual bit-width.
+            kind: ``"key"`` or ``"value"`` (selects the rotation seed).
+
+        Returns:
+            ``((target, reconstruction), rotate)`` for the lower-error choice.
+        """
+        shape = (int(source.shape[0]), int(source.shape[1]), int(source.shape[2]))
+        best: tuple[float, tuple[torch.Tensor, torch.Tensor], bool] | None = None
+        for rotate in (True, False):
+            codec = self.codec(width, kind, rotate)
+            restored = codec.decode(codec.encode(source), shape).to(target.dtype)
+            error = float(torch.linalg.vector_norm(target.float() - restored.float()))
+            if best is None or error < best[0]:
+                best = (error, (target, restored), rotate)
+        assert best is not None
+        return best[1], best[2]
 
     def cells(self, tensors: dict[str, torch.Tensor]) -> list[Cell]:
         """Measured allocation targets, one per named tensor."""
         cells = []
         for kind, x in tensors.items():
             spectrum = Spectrum.from_tensor(x)
+            noise, rotation = self.calibrate(x, kind, spectrum)
             cells.append(
                 Cell(
                     shape=(int(x.shape[0]), int(x.shape[1]), int(x.shape[2])),
                     kind=kind,
                     spectrum=spectrum,
                     bits=self.bits,
-                    noise=self.calibrate(x, kind, spectrum),
+                    noise=noise,
+                    rotation=rotation,
                 )
             )
         return cells
@@ -253,7 +297,7 @@ class Jolt(Compressor):
         )
         sources = list(tensors.values())
         payloads = [
-            self.encode_pick(x, cell.kind, pick)
+            self.encode_pick(x, cell.kind, pick, cell.rotation.applies(pick))
             for x, cell, pick in zip(sources, cells, plan.allocations, strict=True)
         ]
         measured = sum(
@@ -275,15 +319,16 @@ class Jolt(Compressor):
             [pick.bits for pick in fallback.allocations],
         )
         return [
-            self.encode_pick(x, cell.kind, pick)
+            self.encode_pick(x, cell.kind, pick, cell.rotation.applies(pick))
             for x, cell, pick in zip(sources, cells, fallback.allocations, strict=True)
         ]
 
-    def encode_pick(self, x: torch.Tensor, kind: str, pick: Pick) -> Payload:
+    def encode_pick(self, x: torch.Tensor, kind: str, pick: Pick, rotate: bool = True) -> Payload:
         """Encode ``x`` with the ranks and residual width in ``pick``.
 
         Rank ``(0, 0)`` stores no Tucker factors: the payload is the coded
-        residual of ``x`` itself.
+        residual of ``x`` itself. ``rotate`` selects the residual codec's
+        rotation (see :class:`Rotation`).
         """
         stored: dict[str, torch.Tensor] = {}
         metadata: dict[str, object] = {
@@ -305,7 +350,7 @@ class Jolt(Compressor):
                 feature_tail_mass=factors.feature_tail_mass,
             )
         if pick.bits > 0:
-            codec = self.codec(pick.bits, kind)
+            codec = self.codec(pick.bits, kind, rotate)
             residual = x.to(torch.float32) - self.expand(stored, x.shape, x.device)
             stored.update(codec.encode(residual))
             metadata.update(codec.metadata())

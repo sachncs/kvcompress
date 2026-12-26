@@ -7,8 +7,9 @@ from collections.abc import Callable
 import pytest
 import torch
 
-from kvfold.core import Bisect, Flash, Greedy, Jolt, Pick
+from kvfold.core import Bisect, Compressor, Flash, Greedy, Jolt, Pick
 from kvfold.core.budget import RankGrid, Spectrum
+from kvfold.core.quant import IntQuantizer
 from kvfold.core.svd import Exact, Randomized
 from kvfold.errors import AllocatorNoFeasibleError
 
@@ -232,8 +233,8 @@ class TestJolt:
     ) -> None:
         jolt = Jolt(bits=(0, 4))
         spectrum = Spectrum.from_tensor(kv[0])
-        noise = jolt.calibrate(kv[0], "key", spectrum)
-        codec = jolt.codec(4, "key")
+        noise, rotation = jolt.calibrate(kv[0], "key", spectrum)
+        codec = jolt.codec(4, "key", rotation.raw[4])
         restored = codec.decode(codec.encode(kv[0]), (4, 96, 32))
         expected = float((kv[0] - restored).double().square().sum() / kv[0].double().square().sum())
         assert noise.raw_mse is not None
@@ -246,8 +247,9 @@ class TestJolt:
     def test_residual_only_prediction_is_exact_in_half_precision(self, dtype: torch.dtype) -> None:
         x = torch.randn(4, 64, 32, generator=torch.Generator().manual_seed(1)).to(dtype)
         jolt = Jolt(bits=(0, 8))
-        payload = jolt.encode_pick(x, "key", Pick(0, 0, 8, 0, 0.0))
-        noise = jolt.calibrate(x, "key", Spectrum.from_tensor(x))
+        noise, rotation = jolt.calibrate(x, "key", Spectrum.from_tensor(x))
+        pick = Pick(0, 0, 8, 0, 0.0)
+        payload = jolt.encode_pick(x, "key", pick, rotation.applies(pick))
         assert noise.raw_mse is not None
         assert noise.raw_mse[8] == pytest.approx(Jolt().relative_error(x, payload), rel=1e-6)
 
@@ -332,3 +334,32 @@ class TestFlash:
     def test_is_registered_separately(self) -> None:
         assert Flash.method == "flash"
         assert issubclass(Flash, Jolt)
+
+
+class TestRotationChoice:
+    """JoLT measures, per cell and width, whether rotating before quantising helps."""
+
+    def test_calibration_keeps_the_better_rotation_per_width(self) -> None:
+        # Channels with scales spanning 1000x: per-channel scales already fit
+        # them, and rotating mixes the large channels into every small one.
+        scales = torch.logspace(0, 3, 32)
+        x = torch.randn(4, 128, 32, generator=torch.Generator().manual_seed(0)) * scales
+        jolt = Jolt(bits=(0, 4, 8))
+        noise, rotation = jolt.calibrate(x, "key", Spectrum.from_tensor(x))
+        assert rotation.raw == {4: False, 8: False}
+        assert noise.raw_mse is not None
+        for width in (4, 8):
+            plain = IntQuantizer(bits=width)
+            flat = x.reshape(-1, 32)
+            restored = plain.dequantize(plain.quantize(flat))
+            expected = float((flat - restored).square().sum() / flat.square().sum())
+            assert noise.raw_mse[width] == pytest.approx(expected, rel=1e-5)
+
+    def test_unrotated_payload_round_trips_through_decode(
+        self, relative_error: Callable[[torch.Tensor, torch.Tensor], float]
+    ) -> None:
+        x = torch.randn(2, 16, 8, generator=torch.Generator().manual_seed(0))
+        payload = Jolt().encode_pick(x, "key", Pick(0, 0, 8, 0, 0.0), rotate=False)
+        assert payload.metadata["residual_rotate"] is False
+        assert torch.equal(Compressor.decode(payload), Jolt().reconstruct(payload))
+        assert relative_error(Compressor.decode(payload), x) < 0.01

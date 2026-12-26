@@ -33,7 +33,13 @@ log = logging.getLogger(__name__)
 
 @dataclass(frozen=True)
 class ResidualCodec:
-    """Encode and decode a rotated, quantised residual.
+    """Encode and decode a (by default rotated) quantised residual.
+
+    Rotation spreads a spiky residual's energy evenly over channels, which
+    usually lowers quantisation error. It hurts tensors whose channels have
+    very different scales, which per-channel scales already handle (Llama
+    keys after RoPE), so it can be switched off; :class:`~kvfold.core.jolt.Jolt`
+    measures both per cell.
 
     Attributes:
         bits: code width; one of 2, 4 or 8.
@@ -42,6 +48,7 @@ class ResidualCodec:
         symmetric: symmetric (mid-rise) or asymmetric quantisation.
         per_channel: one scale per rotated channel.
         group_size: per-row group size when not per-channel.
+        rotate: rotate before quantising; recorded in metadata.
         projections: cache the rotation is drawn from; share one across
             codecs (as :class:`~kvfold.core.jolt.Jolt` does) to build each
             rotation once.
@@ -53,6 +60,7 @@ class ResidualCodec:
     symmetric: bool = True
     per_channel: bool = True
     group_size: int | None = None
+    rotate: bool = True
     prefix: ClassVar[str] = "residual_"
     projections: ProjectionCache = field(
         default_factory=lambda: ProjectionCache(capacity=4), compare=False, repr=False
@@ -93,6 +101,7 @@ class ResidualCodec:
             symmetric=bool(metadata["residual_symmetric"]),
             per_channel=bool(metadata["residual_per_channel"]),
             group_size=None if group_size is None else int(group_size),
+            rotate=bool(metadata["residual_rotate"]),
             projections=projections or ProjectionCache(capacity=4),
         )
 
@@ -105,6 +114,7 @@ class ResidualCodec:
             "residual_symmetric": self.symmetric,
             "residual_per_channel": self.per_channel,
             "residual_group_size": self.group_size,
+            "residual_rotate": self.rotate,
         }
 
     def stored_bytes(self, shape: tuple[int, int, int]) -> int:
@@ -133,7 +143,7 @@ class ResidualCodec:
         """
         features = int(residual.shape[-1])
         flat = residual.reshape(-1, features).to(torch.float32)
-        rotated = flat @ self.rotation(features, flat.device).t()
+        rotated = flat @ self.rotation(features, flat.device).t() if self.rotate else flat
         quantized = self.quantizer.quantize(rotated)
         log.debug(
             "encoded residual shape=%s bits=%d bytes=%d",
@@ -148,4 +158,6 @@ class ResidualCodec:
         features = int(shape[-1])
         quantized = QuantizedTensor.from_tensors(data, features, self.prefix)
         rotated = self.quantizer.dequantize(quantized)
-        return (rotated @ self.rotation(features, rotated.device)).reshape(shape)
+        if self.rotate:
+            rotated = rotated @ self.rotation(features, rotated.device)
+        return rotated.reshape(shape)

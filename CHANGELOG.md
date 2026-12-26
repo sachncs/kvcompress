@@ -111,6 +111,14 @@ algorithm. Results produced by JoLT or Flash with 0.2 are not meaningful (see
   The projection cache (`Jolt.projections`) and Gaussian noise calibrations
   (`Jolt.calibrations`) are owned by each `Jolt` instead of module or class
   globals; `kvfold.core.jl.CACHE` and `QuantisationNoise.memo` are removed.
+- JoLT measures, for each tensor and bit-width, whether rotating before
+  quantising helps, and keeps the better option (`Rotation`, payload key
+  `residual_rotate`, `ResidualCodec.rotate`). On TinyLlama keys (RoPE)
+  rotation was making rank `(0, 0)` worse than plain `int8`/`int4` at the
+  same bytes; JoLT now matches or beats every integer quantiser at equal
+  bytes on all 18 captured GPT-2 and TinyLlama cells. The contract tests now
+  run on the TinyLlama fixture too. `FORMAT_VERSION` is 3: older payloads
+  are rejected rather than decoded with the wrong rotation setting.
 - Typed payload layouts: `QuantizedTensor.tensors` / `from_tensors` (int,
   fp8 and residual codes), `Tucker.tensors` / `from_tensors` (JoLT factors
   with the float32 core scale) and `Decomposition.tensors` / `from_tensors`

@@ -19,6 +19,7 @@ from kvfold.core.budget import (
     Plan,
     QuantisationNoise,
     RankGrid,
+    Rotation,
     Spectrum,
 )
 from kvfold.core.quant import IntQuantizer
@@ -654,3 +655,15 @@ class TestEdgeContracts:
         assert spend(indices) <= budget
         # A slightly smaller multiplier buys more bytes than the budget allows.
         assert spend(Bisect.minimisers(grids, multiplier * 0.99)) > budget
+
+
+class TestRotation:
+    def test_rank_zero_uses_the_raw_choice_and_factored_the_residual_choice(self) -> None:
+        rotation = Rotation(raw={4: False}, residual={4: True, 2: False})
+        assert not rotation.applies(Pick(0, 0, 4, 0, 0.0))
+        assert rotation.applies(Pick(3, 3, 4, 0, 0.0))
+        assert not rotation.applies(Pick(3, 3, 2, 0, 0.0))
+
+    def test_unmeasured_widths_rotate(self) -> None:
+        assert Rotation().applies(Pick(0, 0, 8, 0, 0.0))
+        assert Cell(shape=(1, 4, 4)).rotation == Rotation()

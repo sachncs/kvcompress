@@ -28,11 +28,13 @@ V, not from the cache being low rank.
 
 ### Can JoLT be worse than plain quantisation?
 
-Not at equal bytes: rank `(0, 0)` is rotated quantisation, and after encoding
-JoLT compares its measured error with the exactly measured best
-residual-only allocation at the same budget and keeps the better. It can be
-worse than a quantiser that uses slightly more bytes (for example `int4` at
-3.99x against JoLT at 4.03x).
+Not at equal bytes. Rank `(0, 0)` is the residual quantiser alone, rotated
+or not, whichever JoLT measured to be better on that tensor. After encoding,
+JoLT also compares its measured error with the exactly measured best
+residual-only allocation at the same budget and keeps the better. Compare at
+equal bytes, though: `int4` on fp16 is 3.99x, so JoLT at 4x has slightly
+less memory. Give JoLT the quantiser's achieved ratio, or read the
+benchmark's `jolt=int4` rows.
 
 ### Does it work with encoder-decoder models or Mamba?
 

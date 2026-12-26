@@ -9,8 +9,11 @@ These tests pin the behaviour a user relies on, independent of internals:
   and low-rank baseline;
 * ``Compressor.decode`` reproduces ``restore`` from the payload alone.
 
-They run on synthetic tensors and, when ``tests/fixtures/kv/gpt2.safetensors``
-is present, on real GPT-2 key/value caches (see ``KvCapture``).
+They run on synthetic tensors and on every captured cache in
+``tests/fixtures/kv`` (GPT-2 and TinyLlama, see
+``scripts/capture_kv_fixtures.py``). TinyLlama keys carry RoPE, whose
+per-channel scales make rotation before quantising lose to plain integer
+quantisation; JoLT must still not lose at equal bytes.
 """
 
 from __future__ import annotations
@@ -23,7 +26,7 @@ import torch
 
 from kvfold.core import Compressor
 
-FIXTURE = Path(__file__).resolve().parents[2] / "fixtures" / "kv" / "gpt2.safetensors"
+FIXTURES = Path(__file__).resolve().parents[2] / "fixtures" / "kv"
 RATIOS = (2.0, 4.0, 8.0)
 
 
@@ -77,23 +80,25 @@ class Inputs:
         return pairs
 
     @staticmethod
-    def gpt2() -> dict[str, tuple[torch.Tensor, torch.Tensor]]:
-        """Real GPT-2 layers from the captured fixture (empty if absent)."""
-        if not FIXTURE.exists():
-            return {}
+    def captured() -> dict[str, tuple[torch.Tensor, torch.Tensor]]:
+        """Real layers from every captured fixture, named ``<model>-layer<n>``."""
         from safetensors.torch import load_file
 
-        tensors = load_file(str(FIXTURE))
-        layers = sorted({name.split(".")[1] for name in tensors if name.startswith("layer.")})
-        return {
-            f"gpt2-layer{layer}": (tensors[f"layer.{layer}.key"], tensors[f"layer.{layer}.value"])
-            for layer in layers
-        }
+        pairs = {}
+        for path in sorted(FIXTURES.glob("*.safetensors")):
+            tensors = load_file(str(path))
+            layers = sorted({name.split(".")[1] for name in tensors if name.startswith("layer.")})
+            for layer in layers:
+                pairs[f"{path.stem}-layer{layer}"] = (
+                    tensors[f"layer.{layer}.key"],
+                    tensors[f"layer.{layer}.value"],
+                )
+        return pairs
 
     @classmethod
     def all(cls) -> dict[str, tuple[torch.Tensor, torch.Tensor]]:
         """Synthetic plus real inputs."""
-        return {**cls.synthetic(), **cls.gpt2()}
+        return {**cls.synthetic(), **cls.captured()}
 
 
 INPUTS = Inputs.all()

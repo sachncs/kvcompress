@@ -42,14 +42,17 @@ Whatever the factors miss, `R = X - X_hat`, is stored by
    inverse of the rotation.
 
 Rotation spreads outlier channels across all coordinates so a uniform
-quantiser fits. Only the seed is stored, never the matrix.
+quantiser fits. Only the seed is stored, never the matrix. Where rotating
+makes things worse, as on keys whose channels have very different scales
+(Llama-family keys after RoPE), JoLT measures that and skips it for that
+tensor.
 
 ## The allocator
 
 For every cell (one layer's keys or values) the allocator chooses
 `(rT, rd, b)`: token rank, feature rank and residual width, where `b` is in
 `{0, 2, 4, 8}` and `b = 0` means no residual. Rank `(0, 0)` means no
-factors, i.e. plain rotated quantisation. The allocator minimises the
+factors, i.e. plain (rotated or unrotated) quantisation. The allocator minimises the
 sum of the predicted relative squared errors of the layer's K and V under the budget
 `bytes_original / ratio`, using an exact byte model and error predictions
 measured on the data. See the [algorithm walkthrough](../research/algorithm.md).
@@ -62,7 +65,7 @@ gets more bytes. Bytes are not moved between layers.
 
 A `Payload` holds `method`, `shape`, `dtype`, `metadata` (serialisable
 scalars, including `format_version`) and `data` (tensors). The current layout
-is `kvfold.FORMAT_VERSION == 2`; `Compressor.decode` rejects payloads with any
+is `kvfold.FORMAT_VERSION == 3`; `Compressor.decode` rejects payloads with any
 other version rather than misreading them.
 
 ## How the Hugging Face integration works

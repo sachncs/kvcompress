@@ -53,9 +53,9 @@
       },
       "value": {
         "bytes_compressed": 288,
-        "sum": -26.0812,
-        "sum_sq": 287.765,
-        "sum_abs": 225.984
+        "sum": -25.9372,
+        "sum_sq": 287.76,
+        "sum_abs": 225.989
       }
     }
   },
@@ -233,9 +233,9 @@
       },
       "value": {
         "bytes_compressed": 288,
-        "sum": -26.0812,
-        "sum_sq": 287.765,
-        "sum_abs": 225.984
+        "sum": -25.9372,
+        "sum_sq": 287.76,
+        "sum_abs": 225.989
       }
     }
   },

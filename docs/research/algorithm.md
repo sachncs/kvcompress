@@ -235,14 +235,31 @@ by running the codec on `X` itself. If that residual-only allocation is
 better than what was measured, JoLT re-encodes with it and logs the switch at
 INFO.
 
-Consequently **JoLT is never worse than rotated quantisation at equal
-bytes**. It can still be worse than a plain quantiser that uses slightly more
-bytes than JoLT's budget, which is what happens when the target ratio sits
-just above the quantiser's own rate (see [Measured results](results.md)).
+### Rotate or not, per cell
+
+Rotation helps a spiky residual and the values of every model measured, but
+it hurts tensors whose channels already have very different, stable scales.
+Per-channel scales fit those directly, and rotating mixes the large channels
+into the small ones. TinyLlama's keys (RoPE) are the measured case: at 8
+bits their error is 0.0063 to 0.0077 unrotated against 0.0069 to 0.0114
+rotated. Rotation costs no bytes, only a metadata flag. `Jolt.calibrate`
+therefore codes every width both ways, once on `X` and once on the pilot
+residual, keeps the lower error, and records the choice in the cell's
+`Rotation`. The payload stores it as `residual_rotate`.
+
+Consequently **JoLT is never worse than plain per-channel integer
+quantisation at equal bytes**: its rank `(0, 0)` candidates include it, and
+the closed loop compares against their exactly measured errors. A plain
+quantiser rarely lands on a round ratio: `int4` on fp16 reaches 3.99x, not
+4x, because of its scales. So "JoLT at 4x against int4" gives the quantiser
+slightly more memory. The reconstruction benchmark therefore also runs JoLT
+at each quantiser's exact byte count (rows labelled `jolt=int4`; see
+[Measured results](results.md)).
 
 ## What is not implemented
 
 - Cross-layer or layer-group allocation (0.2's layer-group option was removed).
-- Learned or data-dependent rotations; the rotation is random and seeded.
+- Learned rotations: the rotation is random and seeded, and the only
+  data-dependent decision is whether to apply it.
 - Fused attention on compressed factors; attention always sees reconstructed
   tensors.
