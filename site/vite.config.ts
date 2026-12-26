@@ -16,6 +16,8 @@ export default defineConfig({
     sourcemap: false,
   },
   server: {
+    // The site reads measured numbers from the repository's results/*.json.
+    fs: { allow: ['..'] },
     host: true,
     port: 5173,
     strictPort: false,
