@@ -379,7 +379,7 @@ def test_disable_is_idempotent() -> None:
 # does not pull in optional dependencies.
 
 
-@pytest.mark.parametrize("name", sorted(adapter_package.LAZY_EXPORTS))
+@pytest.mark.parametrize("name", sorted(adapter_package.EXPORTS))
 def test_lazy_exports_resolve_to_named_classes(name: str) -> None:
     value = getattr(adapter_package, name)
     assert isinstance(value, type)
@@ -398,7 +398,7 @@ def test_lazy_exports_cached_after_first_lookup() -> None:
 
 
 def test_package_exports_lazy_names() -> None:
-    assert set(adapter_package.LAZY_EXPORTS) <= set(adapter_package.__all__)
+    assert set(adapter_package.EXPORTS) <= set(adapter_package.__all__)
 
 
 def test_session_cache_requires_enabled_compression() -> None:

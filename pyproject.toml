@@ -142,7 +142,7 @@ layers = [
     "kvfold.store",
     "kvfold.core | kvfold.runtime",
     "kvfold.kernel",
-    "kvfold.errors",
+    "kvfold.errors | kvfold.lazy",
 ]
 
 [[tool.importlinter.contracts]]

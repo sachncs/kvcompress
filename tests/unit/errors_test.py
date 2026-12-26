@@ -202,3 +202,17 @@ def test_shape_error_accepts_hint() -> None:
     err = ShapeError("bad", hint="fix it")
     assert str(err) == "bad (hint: fix it)"
     assert err.code == "shape_error"
+
+
+def test_lazy_exports_resolve_once_and_reject_unknown_names() -> None:
+    from kvfold.lazy import LazyExports
+
+    exports = LazyExports("pkg", {"Path": ("pathlib", "Path")})
+    namespace: dict[str, object] = {}
+    import pathlib
+
+    assert exports.resolve("Path", namespace) is pathlib.Path
+    assert namespace == {"Path": pathlib.Path}
+    assert list(exports) == ["Path"]
+    with pytest.raises(AttributeError, match="module 'pkg' has no attribute 'Nope'"):
+        exports.resolve("Nope", namespace)

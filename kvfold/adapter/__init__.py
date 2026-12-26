@@ -6,28 +6,30 @@ through module ``__getattr__`` so importing this package stays cheap.
 
 from __future__ import annotations
 
-import importlib
 from typing import Any
 
 from kvfold.adapter.base import Adapter, AdapterState, CompressionStats
+from kvfold.lazy import LazyExports
 
-LAZY_EXPORTS: dict[str, str] = {
-    "HF": "kvfold.adapter.huggingface",
-    "VllmBridge": "kvfold.adapter.vllm",
-    "EvictPool": "kvfold.adapter.vllm_offload",
-    "Offload": "kvfold.adapter.vllm_offload",
-    "OffloadSupport": "kvfold.adapter.vllm_offload",
-}
+EXPORTS = LazyExports(
+    "kvfold.adapter",
+    {
+        "HF": ("kvfold.adapter.huggingface", "HF"),
+        "VllmBridge": ("kvfold.adapter.vllm", "VllmBridge"),
+        "EvictPool": ("kvfold.adapter.vllm_offload", "EvictPool"),
+        "Offload": ("kvfold.adapter.vllm_offload", "Offload"),
+        "OffloadSupport": ("kvfold.adapter.vllm_offload", "OffloadSupport"),
+    },
+)
 
 
 def __getattr__(name: str) -> Any:
-    """Import an integration on first attribute access."""
-    module = LAZY_EXPORTS.get(name)
-    if module is None:
-        raise AttributeError(f"module 'kvfold.adapter' has no attribute {name!r}")
-    value = getattr(importlib.import_module(module), name)
-    globals()[name] = value
-    return value
+    """Resolve a lazy export (PEP 562); see :class:`LazyExports`.
+
+    Raises:
+        AttributeError: if ``kvfold.adapter`` does not export ``name``.
+    """
+    return EXPORTS.resolve(name, globals())
 
 
-__all__ = ["Adapter", "AdapterState", "CompressionStats", *LAZY_EXPORTS]  # noqa: PLE0604
+__all__ = ["Adapter", "AdapterState", "CompressionStats", *EXPORTS]  # noqa: PLE0604
