@@ -1,72 +1,504 @@
-[
-  {
-    "method": "identity",
-    "ratio_target": 1.0,
-    "bytes_original": 1048576,
-    "bytes_compressed": 524288,
-    "ratio_achieved": 2.0
+{
+  "benchmark": "memory",
+  "provenance": {
+    "seed": 0,
+    "torch": "2.11.0",
+    "device": "cpu",
+    "python": "3.12.14",
+    "platform": "macOS-26.7.6-arm64-arm-64bit",
+    "cuda": null,
+    "threads": 6,
+    "git_commit": "fb649d6375e71187c70713d011bc1ef0c567a076",
+    "created": "2026-12-26T15:12:50+00:00",
+    "extra": {
+      "benchmark": "memory"
+    }
   },
-  {
-    "method": "jolt",
-    "ratio_target": 2.0,
-    "bytes_original": 1048576,
-    "bytes_compressed": 264520,
-    "ratio_achieved": 3.964070769696053
+  "parameters": {
+    "samples": {
+      "gpt2/layer0": [
+        12,
+        256,
+        64
+      ],
+      "gpt2/layer5": [
+        12,
+        256,
+        64
+      ],
+      "gpt2/layer11": [
+        12,
+        256,
+        64
+      ]
+    },
+    "contenders": [
+      "jolt@2x",
+      "flash@2x",
+      "low@2x",
+      "int8",
+      "fp8",
+      "int4",
+      "int2",
+      "fp16",
+      "jolt@4x",
+      "flash@4x",
+      "low@4x",
+      "jolt@8x",
+      "flash@8x",
+      "low@8x"
+    ]
   },
-  {
-    "method": "jolt",
-    "ratio_target": 3.0,
-    "bytes_original": 1048576,
-    "bytes_compressed": 264520,
-    "ratio_achieved": 3.964070769696053
-  },
-  {
-    "method": "jolt",
-    "ratio_target": 4.0,
-    "bytes_original": 1048576,
-    "bytes_compressed": 264520,
-    "ratio_achieved": 3.964070769696053
-  },
-  {
-    "method": "flashjolt",
-    "ratio_target": 2.0,
-    "bytes_original": 1048576,
-    "bytes_compressed": 264520,
-    "ratio_achieved": 3.964070769696053
-  },
-  {
-    "method": "flashjolt",
-    "ratio_target": 3.0,
-    "bytes_original": 1048576,
-    "bytes_compressed": 264520,
-    "ratio_achieved": 3.964070769696053
-  },
-  {
-    "method": "flashjolt",
-    "ratio_target": 4.0,
-    "bytes_original": 1048576,
-    "bytes_compressed": 264520,
-    "ratio_achieved": 3.964070769696053
-  },
-  {
-    "method": "lowrank",
-    "ratio_target": 2.0,
-    "bytes_original": 1048576,
-    "bytes_compressed": 270464,
-    "ratio_achieved": 3.876952200662565
-  },
-  {
-    "method": "lowrank",
-    "ratio_target": 3.0,
-    "bytes_original": 1048576,
-    "bytes_compressed": 177492,
-    "ratio_achieved": 5.907736686723909
-  },
-  {
-    "method": "lowrank",
-    "ratio_target": 4.0,
-    "bytes_original": 1048576,
-    "bytes_compressed": 135232,
-    "ratio_achieved": 7.75390440132513
-  }
-]
+  "results": [
+    {
+      "sample": "gpt2/layer0",
+      "label": "pass",
+      "method": "pass",
+      "ratio_target": null,
+      "bytes_original": 786432,
+      "bytes_compressed": 786432,
+      "bytes_resident": 786432,
+      "ratio_achieved": 1.0
+    },
+    {
+      "sample": "gpt2/layer0",
+      "label": "jolt@2x",
+      "method": "jolt",
+      "ratio_target": 2.0,
+      "bytes_original": 786432,
+      "bytes_compressed": 391688,
+      "bytes_resident": 391688,
+      "ratio_achieved": 2.007802128224505
+    },
+    {
+      "sample": "gpt2/layer0",
+      "label": "flash@2x",
+      "method": "flash",
+      "ratio_target": 2.0,
+      "bytes_original": 786432,
+      "bytes_compressed": 391688,
+      "bytes_resident": 391688,
+      "ratio_achieved": 2.007802128224505
+    },
+    {
+      "sample": "gpt2/layer0",
+      "label": "low@2x",
+      "method": "low",
+      "ratio_target": 2.0,
+      "bytes_original": 786432,
+      "bytes_compressed": 389112,
+      "bytes_resident": 389112,
+      "ratio_achieved": 2.021094183679763
+    },
+    {
+      "sample": "gpt2/layer0",
+      "label": "int8",
+      "method": "int8",
+      "ratio_target": null,
+      "bytes_original": 786432,
+      "bytes_compressed": 393728,
+      "bytes_resident": 393728,
+      "ratio_achieved": 1.9973992197659298
+    },
+    {
+      "sample": "gpt2/layer0",
+      "label": "fp8",
+      "method": "fp8",
+      "ratio_target": null,
+      "bytes_original": 786432,
+      "bytes_compressed": 393728,
+      "bytes_resident": 393728,
+      "ratio_achieved": 1.9973992197659298
+    },
+    {
+      "sample": "gpt2/layer0",
+      "label": "int4",
+      "method": "int4",
+      "ratio_target": null,
+      "bytes_original": 786432,
+      "bytes_compressed": 197120,
+      "bytes_resident": 197120,
+      "ratio_achieved": 3.9896103896103896
+    },
+    {
+      "sample": "gpt2/layer0",
+      "label": "int2",
+      "method": "int2",
+      "ratio_target": null,
+      "bytes_original": 786432,
+      "bytes_compressed": 98816,
+      "bytes_resident": 98816,
+      "ratio_achieved": 7.958549222797927
+    },
+    {
+      "sample": "gpt2/layer0",
+      "label": "fp16",
+      "method": "fp16",
+      "ratio_target": null,
+      "bytes_original": 786432,
+      "bytes_compressed": 786432,
+      "bytes_resident": 786432,
+      "ratio_achieved": 1.0
+    },
+    {
+      "sample": "gpt2/layer0",
+      "label": "jolt@4x",
+      "method": "jolt",
+      "ratio_target": 4.0,
+      "bytes_original": 786432,
+      "bytes_compressed": 195624,
+      "bytes_resident": 195624,
+      "ratio_achieved": 4.020120230646547
+    },
+    {
+      "sample": "gpt2/layer0",
+      "label": "flash@4x",
+      "method": "flash",
+      "ratio_target": 4.0,
+      "bytes_original": 786432,
+      "bytes_compressed": 195624,
+      "bytes_resident": 195624,
+      "ratio_achieved": 4.020120230646547
+    },
+    {
+      "sample": "gpt2/layer0",
+      "label": "low@4x",
+      "method": "low",
+      "ratio_target": 4.0,
+      "bytes_original": 786432,
+      "bytes_compressed": 188280,
+      "bytes_resident": 188280,
+      "ratio_achieved": 4.1769279796048435
+    },
+    {
+      "sample": "gpt2/layer0",
+      "label": "jolt@8x",
+      "method": "jolt",
+      "ratio_target": 8.0,
+      "bytes_original": 786432,
+      "bytes_compressed": 97352,
+      "bytes_resident": 97352,
+      "ratio_achieved": 8.078231572027283
+    },
+    {
+      "sample": "gpt2/layer0",
+      "label": "flash@8x",
+      "method": "flash",
+      "ratio_target": 8.0,
+      "bytes_original": 786432,
+      "bytes_compressed": 97352,
+      "bytes_resident": 97352,
+      "ratio_achieved": 8.078231572027283
+    },
+    {
+      "sample": "gpt2/layer0",
+      "label": "low@8x",
+      "method": "low",
+      "ratio_target": 8.0,
+      "bytes_original": 786432,
+      "bytes_compressed": 87864,
+      "bytes_resident": 87864,
+      "ratio_achieved": 8.950559956296093
+    },
+    {
+      "sample": "gpt2/layer5",
+      "label": "pass",
+      "method": "pass",
+      "ratio_target": null,
+      "bytes_original": 786432,
+      "bytes_compressed": 786432,
+      "bytes_resident": 786432,
+      "ratio_achieved": 1.0
+    },
+    {
+      "sample": "gpt2/layer5",
+      "label": "jolt@2x",
+      "method": "jolt",
+      "ratio_target": 2.0,
+      "bytes_original": 786432,
+      "bytes_compressed": 393128,
+      "bytes_resident": 393128,
+      "ratio_achieved": 2.0004476913371727
+    },
+    {
+      "sample": "gpt2/layer5",
+      "label": "flash@2x",
+      "method": "flash",
+      "ratio_target": 2.0,
+      "bytes_original": 786432,
+      "bytes_compressed": 393128,
+      "bytes_resident": 393128,
+      "ratio_achieved": 2.0004476913371727
+    },
+    {
+      "sample": "gpt2/layer5",
+      "label": "low@2x",
+      "method": "low",
+      "ratio_target": 2.0,
+      "bytes_original": 786432,
+      "bytes_compressed": 389112,
+      "bytes_resident": 389112,
+      "ratio_achieved": 2.021094183679763
+    },
+    {
+      "sample": "gpt2/layer5",
+      "label": "int8",
+      "method": "int8",
+      "ratio_target": null,
+      "bytes_original": 786432,
+      "bytes_compressed": 393728,
+      "bytes_resident": 393728,
+      "ratio_achieved": 1.9973992197659298
+    },
+    {
+      "sample": "gpt2/layer5",
+      "label": "fp8",
+      "method": "fp8",
+      "ratio_target": null,
+      "bytes_original": 786432,
+      "bytes_compressed": 393728,
+      "bytes_resident": 393728,
+      "ratio_achieved": 1.9973992197659298
+    },
+    {
+      "sample": "gpt2/layer5",
+      "label": "int4",
+      "method": "int4",
+      "ratio_target": null,
+      "bytes_original": 786432,
+      "bytes_compressed": 197120,
+      "bytes_resident": 197120,
+      "ratio_achieved": 3.9896103896103896
+    },
+    {
+      "sample": "gpt2/layer5",
+      "label": "int2",
+      "method": "int2",
+      "ratio_target": null,
+      "bytes_original": 786432,
+      "bytes_compressed": 98816,
+      "bytes_resident": 98816,
+      "ratio_achieved": 7.958549222797927
+    },
+    {
+      "sample": "gpt2/layer5",
+      "label": "fp16",
+      "method": "fp16",
+      "ratio_target": null,
+      "bytes_original": 786432,
+      "bytes_compressed": 786432,
+      "bytes_resident": 786432,
+      "ratio_achieved": 1.0
+    },
+    {
+      "sample": "gpt2/layer5",
+      "label": "jolt@4x",
+      "method": "jolt",
+      "ratio_target": 4.0,
+      "bytes_original": 786432,
+      "bytes_compressed": 195784,
+      "bytes_resident": 195784,
+      "ratio_achieved": 4.016834879254689
+    },
+    {
+      "sample": "gpt2/layer5",
+      "label": "flash@4x",
+      "method": "flash",
+      "ratio_target": 4.0,
+      "bytes_original": 786432,
+      "bytes_compressed": 195784,
+      "bytes_resident": 195784,
+      "ratio_achieved": 4.016834879254689
+    },
+    {
+      "sample": "gpt2/layer5",
+      "label": "low@4x",
+      "method": "low",
+      "ratio_target": 4.0,
+      "bytes_original": 786432,
+      "bytes_compressed": 188280,
+      "bytes_resident": 188280,
+      "ratio_achieved": 4.1769279796048435
+    },
+    {
+      "sample": "gpt2/layer5",
+      "label": "jolt@8x",
+      "method": "jolt",
+      "ratio_target": 8.0,
+      "bytes_original": 786432,
+      "bytes_compressed": 96520,
+      "bytes_resident": 96520,
+      "ratio_achieved": 8.147865727310402
+    },
+    {
+      "sample": "gpt2/layer5",
+      "label": "flash@8x",
+      "method": "flash",
+      "ratio_target": 8.0,
+      "bytes_original": 786432,
+      "bytes_compressed": 96520,
+      "bytes_resident": 96520,
+      "ratio_achieved": 8.147865727310402
+    },
+    {
+      "sample": "gpt2/layer5",
+      "label": "low@8x",
+      "method": "low",
+      "ratio_target": 8.0,
+      "bytes_original": 786432,
+      "bytes_compressed": 87864,
+      "bytes_resident": 87864,
+      "ratio_achieved": 8.950559956296093
+    },
+    {
+      "sample": "gpt2/layer11",
+      "label": "pass",
+      "method": "pass",
+      "ratio_target": null,
+      "bytes_original": 786432,
+      "bytes_compressed": 786432,
+      "bytes_resident": 786432,
+      "ratio_achieved": 1.0
+    },
+    {
+      "sample": "gpt2/layer11",
+      "label": "jolt@2x",
+      "method": "jolt",
+      "ratio_target": 2.0,
+      "bytes_original": 786432,
+      "bytes_compressed": 387588,
+      "bytes_resident": 387588,
+      "ratio_achieved": 2.02904114678473
+    },
+    {
+      "sample": "gpt2/layer11",
+      "label": "flash@2x",
+      "method": "flash",
+      "ratio_target": 2.0,
+      "bytes_original": 786432,
+      "bytes_compressed": 387588,
+      "bytes_resident": 387588,
+      "ratio_achieved": 2.02904114678473
+    },
+    {
+      "sample": "gpt2/layer11",
+      "label": "low@2x",
+      "method": "low",
+      "ratio_target": 2.0,
+      "bytes_original": 786432,
+      "bytes_compressed": 389112,
+      "bytes_resident": 389112,
+      "ratio_achieved": 2.021094183679763
+    },
+    {
+      "sample": "gpt2/layer11",
+      "label": "int8",
+      "method": "int8",
+      "ratio_target": null,
+      "bytes_original": 786432,
+      "bytes_compressed": 393728,
+      "bytes_resident": 393728,
+      "ratio_achieved": 1.9973992197659298
+    },
+    {
+      "sample": "gpt2/layer11",
+      "label": "fp8",
+      "method": "fp8",
+      "ratio_target": null,
+      "bytes_original": 786432,
+      "bytes_compressed": 393728,
+      "bytes_resident": 393728,
+      "ratio_achieved": 1.9973992197659298
+    },
+    {
+      "sample": "gpt2/layer11",
+      "label": "int4",
+      "method": "int4",
+      "ratio_target": null,
+      "bytes_original": 786432,
+      "bytes_compressed": 197120,
+      "bytes_resident": 197120,
+      "ratio_achieved": 3.9896103896103896
+    },
+    {
+      "sample": "gpt2/layer11",
+      "label": "int2",
+      "method": "int2",
+      "ratio_target": null,
+      "bytes_original": 786432,
+      "bytes_compressed": 98816,
+      "bytes_resident": 98816,
+      "ratio_achieved": 7.958549222797927
+    },
+    {
+      "sample": "gpt2/layer11",
+      "label": "fp16",
+      "method": "fp16",
+      "ratio_target": null,
+      "bytes_original": 786432,
+      "bytes_compressed": 786432,
+      "bytes_resident": 786432,
+      "ratio_achieved": 1.0
+    },
+    {
+      "sample": "gpt2/layer11",
+      "label": "jolt@4x",
+      "method": "jolt",
+      "ratio_target": 4.0,
+      "bytes_original": 786432,
+      "bytes_compressed": 195076,
+      "bytes_resident": 195076,
+      "ratio_achieved": 4.031413397855195
+    },
+    {
+      "sample": "gpt2/layer11",
+      "label": "flash@4x",
+      "method": "flash",
+      "ratio_target": 4.0,
+      "bytes_original": 786432,
+      "bytes_compressed": 195076,
+      "bytes_resident": 195076,
+      "ratio_achieved": 4.031413397855195
+    },
+    {
+      "sample": "gpt2/layer11",
+      "label": "low@4x",
+      "method": "low",
+      "ratio_target": 4.0,
+      "bytes_original": 786432,
+      "bytes_compressed": 188280,
+      "bytes_resident": 188280,
+      "ratio_achieved": 4.1769279796048435
+    },
+    {
+      "sample": "gpt2/layer11",
+      "label": "jolt@8x",
+      "method": "jolt",
+      "ratio_target": 8.0,
+      "bytes_original": 786432,
+      "bytes_compressed": 96516,
+      "bytes_resident": 96516,
+      "ratio_achieved": 8.148203406689046
+    },
+    {
+      "sample": "gpt2/layer11",
+      "label": "flash@8x",
+      "method": "flash",
+      "ratio_target": 8.0,
+      "bytes_original": 786432,
+      "bytes_compressed": 96516,
+      "bytes_resident": 96516,
+      "ratio_achieved": 8.148203406689046
+    },
+    {
+      "sample": "gpt2/layer11",
+      "label": "low@8x",
+      "method": "low",
+      "ratio_target": 8.0,
+      "bytes_original": 786432,
+      "bytes_compressed": 87864,
+      "bytes_resident": 87864,
+      "ratio_achieved": 8.950559956296093
+    }
+  ]
+}

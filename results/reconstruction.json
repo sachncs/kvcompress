@@ -1,34 +1,474 @@
-[
-  {
-    "method": "jolt",
-    "rel_err_K": 0.234859898686409,
-    "rel_err_V": 0.2152555286884308,
-    "bytes_K": 275476,
-    "bytes_V": 275476,
-    "compression_ratio": 3.8064150779015233
+{
+  "benchmark": "reconstruction",
+  "provenance": {
+    "seed": 0,
+    "torch": "2.11.0",
+    "device": "cpu",
+    "python": "3.12.14",
+    "platform": "macOS-26.7.6-arm64-arm-64bit",
+    "cuda": null,
+    "threads": 6,
+    "git_commit": "fb649d6375e71187c70713d011bc1ef0c567a076",
+    "created": "2026-12-26T15:13:24+00:00",
+    "extra": {
+      "benchmark": "reconstruction"
+    }
   },
-  {
-    "method": "flashjolt",
-    "rel_err_K": 0.2348586618900299,
-    "rel_err_V": 0.21564914286136627,
-    "bytes_K": 275476,
-    "bytes_V": 275476,
-    "compression_ratio": 3.8064150779015233
+  "parameters": {
+    "samples": {
+      "gpt2/layer0": [
+        12,
+        256,
+        64
+      ],
+      "gpt2/layer5": [
+        12,
+        256,
+        64
+      ],
+      "gpt2/layer11": [
+        12,
+        256,
+        64
+      ]
+    },
+    "contenders": [
+      "jolt@2x",
+      "flash@2x",
+      "low@2x",
+      "int8",
+      "fp8",
+      "int4",
+      "int2",
+      "fp16",
+      "jolt@4x",
+      "flash@4x",
+      "low@4x",
+      "jolt@8x",
+      "flash@8x",
+      "low@8x"
+    ]
   },
-  {
-    "method": "lowrank-64",
-    "rel_err_K": 0.012738250195980072,
-    "rel_err_V": 0.013721811585128307,
-    "bytes_K": 278656,
-    "bytes_V": 278656,
-    "compression_ratio": 3.7629765732659624
-  },
-  {
-    "method": "int4-per-channel",
-    "rel_err_K": 0.20009486377239227,
-    "rel_err_V": 0.18625286221504211,
-    "bytes_K": 132100,
-    "bytes_V": 132100,
-    "compression_ratio": 7.9377441332324
-  }
-]
+  "results": [
+    {
+      "sample": "gpt2/layer0",
+      "label": "jolt@2x",
+      "method": "jolt",
+      "rel_err_k": 0.005195395920417725,
+      "rel_err_v": 0.05267547386029378,
+      "bytes_k": 219396,
+      "bytes_v": 172292,
+      "ratio_achieved": 2.007802128224505
+    },
+    {
+      "sample": "gpt2/layer0",
+      "label": "flash@2x",
+      "method": "flash",
+      "rel_err_k": 0.005191264950931373,
+      "rel_err_v": 0.05302354697738397,
+      "bytes_k": 219396,
+      "bytes_v": 172292,
+      "ratio_achieved": 2.007802128224505
+    },
+    {
+      "sample": "gpt2/layer0",
+      "label": "low@2x",
+      "method": "low",
+      "rel_err_k": 0.3018862324491458,
+      "rel_err_v": 0.43883164327263446,
+      "bytes_k": 194556,
+      "bytes_v": 194556,
+      "ratio_achieved": 2.021094183679763
+    },
+    {
+      "sample": "gpt2/layer0",
+      "label": "int8",
+      "method": "int8",
+      "rel_err_k": 0.009154055204042418,
+      "rel_err_v": 0.011414133909732754,
+      "bytes_k": 196864,
+      "bytes_v": 196864,
+      "ratio_achieved": 1.9973992197659298
+    },
+    {
+      "sample": "gpt2/layer0",
+      "label": "fp8",
+      "method": "fp8",
+      "rel_err_k": 0.026627037171808646,
+      "rel_err_v": 0.026017284616022266,
+      "bytes_k": 196864,
+      "bytes_v": 196864,
+      "ratio_achieved": 1.9973992197659298
+    },
+    {
+      "sample": "gpt2/layer0",
+      "label": "int4",
+      "method": "int4",
+      "rel_err_k": 0.12600523500529554,
+      "rel_err_v": 0.15586953396290198,
+      "bytes_k": 98560,
+      "bytes_v": 98560,
+      "ratio_achieved": 3.9896103896103896
+    },
+    {
+      "sample": "gpt2/layer0",
+      "label": "int2",
+      "method": "int2",
+      "rel_err_k": 0.41676540001555823,
+      "rel_err_v": 0.4941197803806166,
+      "bytes_k": 49408,
+      "bytes_v": 49408,
+      "ratio_achieved": 7.958549222797927
+    },
+    {
+      "sample": "gpt2/layer0",
+      "label": "fp16",
+      "method": "fp16",
+      "rel_err_k": 0.0,
+      "rel_err_v": 0.0,
+      "bytes_k": 393216,
+      "bytes_v": 393216,
+      "ratio_achieved": 1.0
+    },
+    {
+      "sample": "gpt2/layer0",
+      "label": "jolt@4x",
+      "method": "jolt",
+      "rel_err_k": 0.058138396716531884,
+      "rel_err_v": 0.2356798441318908,
+      "bytes_k": 127236,
+      "bytes_v": 68388,
+      "ratio_achieved": 4.020120230646547
+    },
+    {
+      "sample": "gpt2/layer0",
+      "label": "flash@4x",
+      "method": "flash",
+      "rel_err_k": 0.058142355805516764,
+      "rel_err_v": 0.2356846041061416,
+      "bytes_k": 127236,
+      "bytes_v": 68388,
+      "ratio_achieved": 4.020120230646547
+    },
+    {
+      "sample": "gpt2/layer0",
+      "label": "low@4x",
+      "method": "low",
+      "rel_err_k": 0.4548169047433435,
+      "rel_err_v": 0.6265061270906649,
+      "bytes_k": 94140,
+      "bytes_v": 94140,
+      "ratio_achieved": 4.1769279796048435
+    },
+    {
+      "sample": "gpt2/layer0",
+      "label": "jolt@8x",
+      "method": "jolt",
+      "rel_err_k": 0.16107623584389597,
+      "rel_err_v": 0.5850636541318519,
+      "bytes_k": 80132,
+      "bytes_v": 17220,
+      "ratio_achieved": 8.078231572027283
+    },
+    {
+      "sample": "gpt2/layer0",
+      "label": "flash@8x",
+      "method": "flash",
+      "rel_err_k": 0.1608252410177144,
+      "rel_err_v": 0.5850714902799383,
+      "bytes_k": 80132,
+      "bytes_v": 17220,
+      "ratio_achieved": 8.078231572027283
+    },
+    {
+      "sample": "gpt2/layer0",
+      "label": "low@8x",
+      "method": "low",
+      "rel_err_k": 0.6409742443152463,
+      "rel_err_v": 0.7594819982307144,
+      "bytes_k": 43932,
+      "bytes_v": 43932,
+      "ratio_achieved": 8.950559956296093
+    },
+    {
+      "sample": "gpt2/layer5",
+      "label": "jolt@2x",
+      "method": "jolt",
+      "rel_err_k": 0.004742366638959177,
+      "rel_err_v": 0.059849872891113806,
+      "bytes_k": 202404,
+      "bytes_v": 190724,
+      "ratio_achieved": 2.0004476913371727
+    },
+    {
+      "sample": "gpt2/layer5",
+      "label": "flash@2x",
+      "method": "flash",
+      "rel_err_k": 0.004743804476868583,
+      "rel_err_v": 0.059849872891113806,
+      "bytes_k": 202404,
+      "bytes_v": 190724,
+      "ratio_achieved": 2.0004476913371727
+    },
+    {
+      "sample": "gpt2/layer5",
+      "label": "low@2x",
+      "method": "low",
+      "rel_err_k": 0.31817860547911386,
+      "rel_err_v": 0.5524021005598664,
+      "bytes_k": 194556,
+      "bytes_v": 194556,
+      "ratio_achieved": 2.021094183679763
+    },
+    {
+      "sample": "gpt2/layer5",
+      "label": "int8",
+      "method": "int8",
+      "rel_err_k": 0.009588793837567932,
+      "rel_err_v": 0.01024608354243662,
+      "bytes_k": 196864,
+      "bytes_v": 196864,
+      "ratio_achieved": 1.9973992197659298
+    },
+    {
+      "sample": "gpt2/layer5",
+      "label": "fp8",
+      "method": "fp8",
+      "rel_err_k": 0.02661363453871344,
+      "rel_err_v": 0.02652862457955441,
+      "bytes_k": 196864,
+      "bytes_v": 196864,
+      "ratio_achieved": 1.9973992197659298
+    },
+    {
+      "sample": "gpt2/layer5",
+      "label": "int4",
+      "method": "int4",
+      "rel_err_k": 0.1333477266706075,
+      "rel_err_v": 0.12731980893152967,
+      "bytes_k": 98560,
+      "bytes_v": 98560,
+      "ratio_achieved": 3.9896103896103896
+    },
+    {
+      "sample": "gpt2/layer5",
+      "label": "int2",
+      "method": "int2",
+      "rel_err_k": 0.4489232547541982,
+      "rel_err_v": 0.38663631198740367,
+      "bytes_k": 49408,
+      "bytes_v": 49408,
+      "ratio_achieved": 7.958549222797927
+    },
+    {
+      "sample": "gpt2/layer5",
+      "label": "fp16",
+      "method": "fp16",
+      "rel_err_k": 0.0,
+      "rel_err_v": 0.0,
+      "bytes_k": 393216,
+      "bytes_v": 393216,
+      "ratio_achieved": 1.0
+    },
+    {
+      "sample": "gpt2/layer5",
+      "label": "jolt@4x",
+      "method": "jolt",
+      "rel_err_k": 0.05451376451184997,
+      "rel_err_v": 0.25795751599695427,
+      "bytes_k": 113604,
+      "bytes_v": 82180,
+      "ratio_achieved": 4.016834879254689
+    },
+    {
+      "sample": "gpt2/layer5",
+      "label": "flash@4x",
+      "method": "flash",
+      "rel_err_k": 0.054506366388089915,
+      "rel_err_v": 0.25819010742496024,
+      "bytes_k": 113604,
+      "bytes_v": 82180,
+      "ratio_achieved": 4.016834879254689
+    },
+    {
+      "sample": "gpt2/layer5",
+      "label": "low@4x",
+      "method": "low",
+      "rel_err_k": 0.48000304850455305,
+      "rel_err_v": 0.7360097644168335,
+      "bytes_k": 94140,
+      "bytes_v": 94140,
+      "ratio_achieved": 4.1769279796048435
+    },
+    {
+      "sample": "gpt2/layer5",
+      "label": "jolt@8x",
+      "method": "jolt",
+      "rel_err_k": 0.16207243043935748,
+      "rel_err_v": 0.6790369576156589,
+      "bytes_k": 65796,
+      "bytes_v": 30724,
+      "ratio_achieved": 8.147865727310402
+    },
+    {
+      "sample": "gpt2/layer5",
+      "label": "flash@8x",
+      "method": "flash",
+      "rel_err_k": 0.16209711555347286,
+      "rel_err_v": 0.679872131650795,
+      "bytes_k": 65796,
+      "bytes_v": 30724,
+      "ratio_achieved": 8.147865727310402
+    },
+    {
+      "sample": "gpt2/layer5",
+      "label": "low@8x",
+      "method": "low",
+      "rel_err_k": 0.6561190033945902,
+      "rel_err_v": 0.8437801532458951,
+      "bytes_k": 43932,
+      "bytes_v": 43932,
+      "ratio_achieved": 8.950559956296093
+    },
+    {
+      "sample": "gpt2/layer11",
+      "label": "jolt@2x",
+      "method": "jolt",
+      "rel_err_k": 0.03762002971435157,
+      "rel_err_v": 0.015245486796561535,
+      "bytes_k": 190724,
+      "bytes_v": 196864,
+      "ratio_achieved": 2.02904114678473
+    },
+    {
+      "sample": "gpt2/layer11",
+      "label": "flash@2x",
+      "method": "flash",
+      "rel_err_k": 0.03762002971435157,
+      "rel_err_v": 0.015245486796561535,
+      "bytes_k": 190724,
+      "bytes_v": 196864,
+      "ratio_achieved": 2.02904114678473
+    },
+    {
+      "sample": "gpt2/layer11",
+      "label": "low@2x",
+      "method": "low",
+      "rel_err_k": 0.4446244088266461,
+      "rel_err_v": 0.5531413641800677,
+      "bytes_k": 194556,
+      "bytes_v": 194556,
+      "ratio_achieved": 2.021094183679763
+    },
+    {
+      "sample": "gpt2/layer11",
+      "label": "int8",
+      "method": "int8",
+      "rel_err_k": 0.008684821521341679,
+      "rel_err_v": 0.0153073611143123,
+      "bytes_k": 196864,
+      "bytes_v": 196864,
+      "ratio_achieved": 1.9973992197659298
+    },
+    {
+      "sample": "gpt2/layer11",
+      "label": "fp8",
+      "method": "fp8",
+      "rel_err_k": 0.026657426753147875,
+      "rel_err_v": 0.026341768833761908,
+      "bytes_k": 196864,
+      "bytes_v": 196864,
+      "ratio_achieved": 1.9973992197659298
+    },
+    {
+      "sample": "gpt2/layer11",
+      "label": "int4",
+      "method": "int4",
+      "rel_err_k": 0.11368446219360336,
+      "rel_err_v": 0.1471246565883475,
+      "bytes_k": 98560,
+      "bytes_v": 98560,
+      "ratio_achieved": 3.9896103896103896
+    },
+    {
+      "sample": "gpt2/layer11",
+      "label": "int2",
+      "method": "int2",
+      "rel_err_k": 0.36670516888609295,
+      "rel_err_v": 0.3951518068407173,
+      "bytes_k": 49408,
+      "bytes_v": 49408,
+      "ratio_achieved": 7.958549222797927
+    },
+    {
+      "sample": "gpt2/layer11",
+      "label": "fp16",
+      "method": "fp16",
+      "rel_err_k": 0.0,
+      "rel_err_v": 0.0,
+      "bytes_k": 393216,
+      "bytes_v": 393216,
+      "ratio_achieved": 1.0
+    },
+    {
+      "sample": "gpt2/layer11",
+      "label": "jolt@4x",
+      "method": "jolt",
+      "rel_err_k": 0.15289214130492237,
+      "rel_err_v": 0.14045664304624966,
+      "bytes_k": 96516,
+      "bytes_v": 98560,
+      "ratio_achieved": 4.031413397855195
+    },
+    {
+      "sample": "gpt2/layer11",
+      "label": "flash@4x",
+      "method": "flash",
+      "rel_err_k": 0.153186026518777,
+      "rel_err_v": 0.14045664304624966,
+      "bytes_k": 96516,
+      "bytes_v": 98560,
+      "ratio_achieved": 4.031413397855195
+    },
+    {
+      "sample": "gpt2/layer11",
+      "label": "low@4x",
+      "method": "low",
+      "rel_err_k": 0.6133522089868558,
+      "rel_err_v": 0.7318145679250546,
+      "bytes_k": 94140,
+      "bytes_v": 94140,
+      "ratio_achieved": 4.1769279796048435
+    },
+    {
+      "sample": "gpt2/layer11",
+      "label": "jolt@8x",
+      "method": "jolt",
+      "rel_err_k": 0.4015479287409105,
+      "rel_err_v": 0.37652126431565025,
+      "bytes_k": 47108,
+      "bytes_v": 49408,
+      "ratio_achieved": 8.148203406689046
+    },
+    {
+      "sample": "gpt2/layer11",
+      "label": "flash@8x",
+      "method": "flash",
+      "rel_err_k": 0.40243008064254504,
+      "rel_err_v": 0.37652126431565025,
+      "bytes_k": 47108,
+      "bytes_v": 49408,
+      "ratio_achieved": 8.148203406689046
+    },
+    {
+      "sample": "gpt2/layer11",
+      "label": "low@8x",
+      "method": "low",
+      "rel_err_k": 0.759835137300132,
+      "rel_err_v": 0.8395178122592672,
+      "bytes_k": 43932,
+      "bytes_v": 43932,
+      "ratio_achieved": 8.950559956296093
+    }
+  ]
+}
