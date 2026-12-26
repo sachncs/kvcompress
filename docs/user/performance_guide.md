@@ -24,8 +24,8 @@ float32 cache):
 
 | Ratio | GPT-2 small | TinyLlama 1.1B |
 |---|---|---|
-| 4x | `int8` 26.22, `jolt` 26.31 | `int8` 9.97, `jolt` 9.96 |
-| 8x | `int4` **27.69**, `jolt` 31.61 | `int4` **13.08**, `jolt` 18.91 |
+| 4x | `int8` **26.22**, `jolt` 26.31 | `int8` 9.97, `jolt` **9.96** |
+| 8x | `int4` **27.69**, `jolt` 31.62 | `int4` **13.08**, `jolt` 18.91 |
 
 Reading it:
 
@@ -39,8 +39,9 @@ Reading it:
 
 ## Speed
 
-JoLT compress costs about 95 to 140 ms per layer for `(12, 256, 64)` K and V
-on this CPU; Flash 77 to 108 ms; restore 0.7 to 2.0 ms (`results/speed.json`).
+JoLT compress costs about 95 to 185 ms per layer for `(12, 256, 64)` K and V
+on this CPU, depending on load; Flash is about 10% to 15% faster; restore
+takes 1 to 2 ms (`results/speed.json`).
 Most of JoLT's time goes into measuring the cell before allocating: mode
 spectra, plus the real residual codec run on the tensor and on a pilot
 truncation for every candidate width. In a spot check on layer 5 at 4x

@@ -146,8 +146,8 @@ models' float32 cache):
 | Ratio | Contender | GPT-2 small | TinyLlama 1.1B |
 |---|---|---:|---:|
 | 1x | uncompressed | 26.21 | 9.96 |
-| 4x | `int8` / `jolt` | 26.22 / 26.31 | 9.97 / 9.96 |
-| 8x | `int4` / `jolt` | **27.69** / 31.61 | **13.08** / 18.91 |
+| 4x | `int8` / `jolt` | **26.22** / 26.31 | 9.97 / **9.96** |
+| 8x | `int4` / `jolt` | **27.69** / 31.62 | **13.08** / 18.91 |
 
 What the numbers say:
 
@@ -164,8 +164,8 @@ What the numbers say:
   on reconstruction. On layer 11, JoLT at 4.01x has a combined error of 0.152
   against 0.131 for `int4` at 3.99x: the residual widths are only
   `{0, 2, 4, 8}` and the budget is per layer.
-- JoLT compress takes roughly 0.1 s per layer on this CPU for
-  `(12, 256, 64)` K and V; restore takes about a millisecond.
+- JoLT compress takes roughly 0.1 to 0.2 s per layer on this CPU for
+  `(12, 256, 64)` K and V; restore takes 1 to 2 ms.
 
 Full tables, provenance and caveats: [results/README.md](results/README.md)
 and [docs/research/results.md](docs/research/results.md).

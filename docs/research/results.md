@@ -10,10 +10,10 @@ copied from the paper.
   *A Tale of Two Cities*, layers 0, 5 and 11, each `(12, 256, 64)` in
   float16, seed 0. The prompt and versions are in
   `tests/fixtures/kv/gpt2.json`; `scripts/capture_kv_fixtures.py`
-  regenerates it.
+  regenerates it (and the TinyLlama fixture below).
 - **Hardware**: macOS on Apple Silicon (`macOS-26.7.6-arm64`), CPU only,
   6 threads, torch 2.11.0, Python 3.12.14.
-- **Code**: commit `1c0a390` for all three JSON files in `results/` (see the
+- **Code**: commit `1857b1d` for all three JSON files in `results/` (see the
   `provenance` block in each).
 - **Ratios** are `bytes_original / bytes_compressed` relative to the float16
   input. **Errors** are relative Frobenius errors `‖X - X_hat‖ / ‖X‖`.
@@ -31,43 +31,43 @@ kvfold benchmark --kv tests/fixtures/kv/gpt2.safetensors \
 
 | Layer | Contender | Achieved ratio | K error | V error |
 |---|---|---:|---:|---:|
-| 0 | `jolt@2x` | 2.00x | 0.033 | 0.008 |
+| 0 | `jolt@2x` (layers 0 / 5 / 11) | 393,192 / 387,588 / 387,588 | 2.00x / 2.03x / 2.03x | 0.008 |
 | 0 | `flash@2x` | 2.00x | 0.033 | 0.008 |
 | 0 | `low@2x` | 2.02x | 0.302 | 0.439 |
 | 0 | `int8` | 2.00x | 0.009 | 0.011 |
 | 0 | `fp8` | 2.00x | 0.027 | 0.026 |
 | 0 | `int4` | 3.99x | 0.126 | 0.156 |
 | 0 | `int2` | 7.96x | 0.417 | 0.494 |
-| 0 | `jolt@4x` | 4.01x | 0.159 | 0.084 |
+| 0 | `jolt@4x` | 196,328 / 196,072 / 196,072 | 4.01x / 4.01x / 4.01x | 0.084 |
 | 0 | `flash@4x` | 4.01x | 0.159 | 0.084 |
 | 0 | `low@4x` | 4.18x | 0.455 | 0.627 |
-| 0 | `jolt@8x` | 8.08x | 0.334 | 0.242 |
+| 0 | `jolt@8x` | 97,352 / 96,520 / 96,516 | 8.08x / 8.15x / 8.15x | 0.242 |
 | 0 | `flash@8x` | 8.08x | 0.335 | 0.242 |
 | 0 | `low@8x` | 8.95x | 0.641 | 0.759 |
-| 5 | `jolt@2x` | 2.03x | 0.028 | 0.010 |
+| 5 | `jolt@2x` (layers 0 / 5 / 11) | 393,192 / 387,588 / 387,588 | 2.00x / 2.03x / 2.03x | 0.010 |
 | 5 | `flash@2x` | 2.03x | 0.028 | 0.010 |
 | 5 | `low@2x` | 2.02x | 0.318 | 0.552 |
 | 5 | `int8` | 2.00x | 0.010 | 0.010 |
 | 5 | `fp8` | 2.00x | 0.027 | 0.027 |
 | 5 | `int4` | 3.99x | 0.133 | 0.127 |
 | 5 | `int2` | 7.96x | 0.449 | 0.387 |
-| 5 | `jolt@4x` | 4.01x | 0.128 | 0.105 |
-| 5 | `flash@4x` | 4.01x | 0.128 | 0.105 |
+| 5 | `jolt@4x` | 196,328 / 196,072 / 196,072 | 4.01x / 4.01x / 4.01x | 0.105 |
+| 5 | `flash@4x` | 4.03x | 0.117 | 0.121 |
 | 5 | `low@4x` | 4.18x | 0.480 | 0.736 |
-| 5 | `jolt@8x` | 8.15x | 0.345 | 0.308 |
+| 5 | `jolt@8x` | 97,352 / 96,520 / 96,516 | 8.08x / 8.15x / 8.15x | 0.308 |
 | 5 | `flash@8x` | 8.15x | 0.346 | 0.308 |
 | 5 | `low@8x` | 8.95x | 0.656 | 0.844 |
-| 11 | `jolt@2x` | 2.03x | 0.038 | 0.015 |
+| 11 | `jolt@2x` (layers 0 / 5 / 11) | 393,192 / 387,588 / 387,588 | 2.00x / 2.03x / 2.03x | 0.015 |
 | 11 | `flash@2x` | 2.03x | 0.038 | 0.015 |
 | 11 | `low@2x` | 2.02x | 0.445 | 0.553 |
 | 11 | `int8` | 2.00x | 0.009 | 0.015 |
 | 11 | `fp8` | 2.00x | 0.027 | 0.026 |
 | 11 | `int4` | 3.99x | 0.114 | 0.147 |
 | 11 | `int2` | 7.96x | 0.367 | 0.395 |
-| 11 | `jolt@4x` | 4.01x | 0.169 | 0.134 |
+| 11 | `jolt@4x` | 196,328 / 196,072 / 196,072 | 4.01x / 4.01x / 4.01x | 0.134 |
 | 11 | `flash@4x` | 4.01x | 0.169 | 0.134 |
 | 11 | `low@4x` | 4.18x | 0.613 | 0.732 |
-| 11 | `jolt@8x` | 8.15x | 0.402 | 0.377 |
+| 11 | `jolt@8x` | 97,352 / 96,520 / 96,516 | 8.08x / 8.15x / 8.15x | 0.377 |
 | 11 | `flash@8x` | 8.15x | 0.402 | 0.377 |
 | 11 | `low@8x` | 8.95x | 0.760 | 0.840 |
 
@@ -99,8 +99,34 @@ the fair single number is their root mean, `sqrt((e_K² + e_V²) / 2)`.
 
 The 3x and 6x rows are not in `results/`; they come from a direct run of
 `Compressor.create("jolt", ratio=r).compress(...)` on the same fixture at
-commit `1c0a390`. On layer 5, for example, JoLT picked key ranks `(5, 64)`
+commit `1857b1d`. On layer 5, for example, JoLT picked key ranks `(5, 64)`
 with a 4-bit residual at 3x and `(4, 41)` with a 2-bit residual at 6x.
+
+## TinyLlama (`results/tinyllama/reconstruction.json`)
+
+The same suite on `tests/fixtures/kv/tinyllama.safetensors`: TinyLlama 1.1B
+Chat v1.0 (revision `fe8a4ea`), layers 0, 10 and 21, 256 tokens of the same
+text, float16, shape `(4, 256, 64)` (grouped-query attention, 4 KV heads).
+Combined error `sqrt((e_K² + e_V²) / 2)`:
+
+| Target | Contender | Layer 0 | Layer 10 | Layer 21 |
+|---|---|---:|---:|---:|
+| 2x | `jolt` (2.00x to 2.01x) | 0.023 | 0.030 | 0.028 |
+| 2x | `int8` (1.99x) | 0.010 | 0.008 | 0.008 |
+| 2x | `low` (2.00x) | 0.201 | 0.454 | 0.462 |
+| 4x | `jolt` (4.00x to 4.02x) | 0.149 | 0.151 | 0.153 |
+| 4x | `int4` (3.97x) | 0.148 | 0.110 | 0.110 |
+| 4x | `low` (4.01x) | 0.374 | 0.627 | 0.638 |
+| 8x | `jolt` (8.01x to 8.05x) | 0.328 | 0.447 | 0.448 |
+| 8x | `int2` (7.88x) | 0.486 | 0.368 | 0.363 |
+| 8x | `low` (8.59x) | 0.511 | 0.741 | 0.745 |
+
+TinyLlama is less favourable to JoLT than GPT-2. `int8` wins at 2x on both
+models. At 4x JoLT ties `int4` on layer 0 and loses on layers 10 and 21
+(0.151 against 0.110), whereas on GPT-2 it won on two of three layers. At 8x
+JoLT beats `int2` on layer 0 and loses on layers 10 and 21. Here `int4` and
+`int2` sit 1% below the target ratio (3.97x, 7.88x), so JoLT has fewer bytes;
+point 5 below applies.
 
 ## Perplexity
 
@@ -108,7 +134,7 @@ WikiText-2 raw test, the first 4 chunks of 512 tokens. In each chunk the
 first 256 tokens are prefilled into the cache and the last 256 are scored
 against it (`PerplexityBenchmark.perplexity`). The models run in float32 on
 the CPU, so the ratios below are relative to a float32 cache: there `int8` is
-4x and `int4` is 8x. Measured at commit `1c0a390`, with JoLT and Flash
+4x and `int4` is 8x. Measured at commit `1857b1d`, with JoLT and Flash
 targeted at the quantisers' ratios.
 
 | Ratio | Contender | GPT-2 small | TinyLlama 1.1B Chat v1.0 |
@@ -116,11 +142,11 @@ targeted at the quantisers' ratios.
 | 1x | uncompressed | 26.21 | 9.96 |
 | 4x | `int8` | 26.22 | 9.97 |
 | 4x | `jolt` | 26.31 | 9.96 |
-| 8x | `int4` | **27.69** | **13.08** |
-| 8x | `jolt` | 31.61 | 18.91 |
+| 8x | `int4` | 27.69 | 13.08 |
+| 8x | `jolt` | 31.62 | 18.91 |
 | 8x | `flash` | 32.05 | 18.95 |
 | 16x | `int2` | 61.24 | 712.96 |
-| 16x | `jolt` | **48.10** | 32256 |
+| 16x | `jolt` | 48.02 | 32256.26 |
 
 Before 0.3.0 the allocator weighted each tensor's error by its energy
 `‖X‖²`. On TinyLlama at 8x that gave 1313 (energy) and 26100 (`√energy`)
@@ -184,24 +210,26 @@ One warm-up and five timed calls per case; mean wall time in milliseconds.
 
 | Contender | Compress (layers 0 / 5 / 11) | Restore (layers 0 / 5 / 11) |
 |---|---|---|
-| `jolt@2x` | 112 / 102 / 102 | 0.9 / 0.8 / 0.8 |
-| `flash@2x` | 98.9 / 93.0 / 108 | 0.9 / 0.8 / 0.9 |
-| `low@2x` | 6.6 / 5.3 / 5.7 | 0.5 / 0.2 / 0.3 |
-| `int8` | 1.0 / 0.5 / 0.6 | 0.6 / 0.4 / 0.4 |
-| `fp8` | 0.6 / 0.4 / 0.3 | 0.3 / 0.2 / 0.2 |
-| `int4` | 15.7 / 9.3 / 9.4 | 0.8 / 0.6 / 0.7 |
-| `int2` | 8.8 / 9.5 / 7.1 | 0.9 / 0.9 / 1.5 |
-| `jolt@4x` | 134 / 120 / 141 | 2.0 / 1.1 / 0.9 |
-| `flash@4x` | 104 / 107 / 91.1 | 1.3 / 1.0 / 0.9 |
-| `low@4x` | 5.3 / 5.6 / 5.4 | 0.2 / 0.2 / 0.2 |
-| `jolt@8x` | 112 / 118 / 94.6 | 0.7 / 0.8 / 0.8 |
-| `flash@8x` | 89.7 / 90.4 / 77.4 | 0.7 / 0.7 / 0.8 |
-| `low@8x` | 5.1 / 5.1 / 5.4 | 0.1 / 0.1 / 0.1 |
+| `jolt@2x` | 156 / 146 / 159 | 1.4 / 1.4 / 1.5 |
+| `flash@2x` | 143 / 140 / 142 | 1.4 / 1.6 / 1.5 |
+| `low@2x` | 6.4 / 6.6 / 6.5 | 0.4 / 0.4 / 0.4 |
+| `int8` | 1.0 / 1.0 / 1.0 | 0.6 / 0.6 / 0.6 |
+| `fp8` | 0.6 / 0.6 / 0.6 | 0.4 / 0.3 / 0.4 |
+| `int4` | 17.3 / 17.8 / 17.6 | 1.2 / 1.2 / 1.2 |
+| `int2` | 17.7 / 17.9 / 18.3 | 1.8 / 1.7 / 1.9 |
+| `jolt@4x` | 173 / 169 / 184 | 2.0 / 2.0 / 2.0 |
+| `flash@4x` | 145 / 146 / 154 | 2.5 / 1.9 / 2.3 |
+| `low@4x` | 7.3 / 6.7 / 6.8 | 0.3 / 0.4 / 0.4 |
+| `jolt@8x` | 158 / 164 / 147 | 1.3 / 1.5 / 1.3 |
+| `flash@8x` | 133 / 132 / 127 | 1.3 / 1.3 / 1.2 |
+| `low@8x` | 6.3 / 6.1 / 6.3 | 0.2 / 0.2 / 0.3 |
 
-The 95% confidence intervals are in the JSON (up to about ±21 ms for JoLT
-and Flash). JoLT costs roughly 0.1 s per layer here, most of it spent
-measuring spectra and calibrating the codec before allocation. Flash is 10%
-to 25% faster.
+The 95% confidence intervals are in the JSON (up to about ±11 ms for JoLT
+and Flash). These timings were taken while unrelated processes loaded the
+machine; an earlier run on a quieter machine gave JoLT 95 to 140 ms, so treat
+them as upper bounds. JoLT costs roughly 0.15 s per layer here, most of it
+spent measuring spectra and calibrating the codec before allocation. Flash is
+about 10% to 15% faster.
 
 
 ## Not measured
