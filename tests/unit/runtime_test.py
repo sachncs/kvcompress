@@ -94,5 +94,15 @@ def test_generator_falls_back_to_cpu_for_other_devices() -> None:
     assert Seed(0).generator("meta").device.type == "cpu"
 
 
+@pytest.mark.skipif(torch.cuda.is_available(), reason="checks the no-CUDA fallback")
+def test_cuda_generator_without_cuda_falls_back_with_warning(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    with caplog.at_level("WARNING", logger="kvfold.runtime.seed"):
+        generator = Seed(0).generator("cuda")
+    assert generator.device.type == "cpu"
+    assert "CUDA unavailable" in caplog.text
+
+
 def test_seed_repr() -> None:
     assert repr(Seed(3)) == "Seed(value=3)"

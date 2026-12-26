@@ -250,6 +250,16 @@ class TestProjectionCacheBounds:
         assert info["bytes"] == 2 * 4 * 4 * 4
         assert cache.get_or_build(4, 4, seed=1, **options) is first
 
+    def test_capacity_one_keeps_only_the_latest(self) -> None:
+        cache = ProjectionCache(capacity=1)
+        options = {"distribution": "gaussian", "device": "cpu", "dtype": torch.float32}
+        first = cache.get_or_build(4, 4, seed=1, **options)
+        assert cache.get_or_build(4, 4, seed=1, **options) is first
+        cache.get_or_build(4, 4, seed=2, **options)
+        assert cache.info()["size"] == 1
+        assert cache.get_or_build(4, 4, seed=1, **options) is not first
+        assert (cache.info()["hits"], cache.info()["misses"]) == (1, 3)
+
     def test_rejects_non_positive_capacity(self) -> None:
         with pytest.raises(ValueError, match="capacity"):
             ProjectionCache(capacity=0)

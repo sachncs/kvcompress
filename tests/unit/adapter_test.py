@@ -18,10 +18,9 @@ class FakeModel:
     """Minimal model-like object for adapter testing."""
 
     def __init__(self, model_type: str = "llama", has_cache_impl: bool = True) -> None:
-        class Config:
-            pass
+        from transformers import PretrainedConfig
 
-        self.config = Config()
+        self.config = PretrainedConfig(num_hidden_layers=2)
         self.config.model_type = model_type
 
         class GenConfig:
@@ -400,3 +399,44 @@ def test_lazy_exports_cached_after_first_lookup() -> None:
 
 def test_package_exports_lazy_names() -> None:
     assert set(adapter_package.LAZY_EXPORTS) <= set(adapter_package.__all__)
+
+
+def test_session_cache_requires_enabled_compression() -> None:
+    from kvfold.errors import KVCompressError
+
+    adapter = HF(model=FakeModel("llama"), compressor=Compressor.create("int8"))
+    with pytest.raises(KVCompressError, match="not enabled"):
+        adapter.new_cache()
+
+
+def test_each_new_cache_starts_empty() -> None:
+    """A cache must not inherit the previous cache's compressed layers."""
+    with Compression.enable(FakeModel("llama"), "int8") as session:
+        first = session.cache()
+        key = torch.randn(1, 2, 8, 4)
+        first.update(key, torch.randn_like(key), layer_idx=0)
+        assert 0 in session.adapter.manager
+        second = session.cache()
+        assert len(second) == 0
+        assert 0 not in session.adapter.manager
+        with pytest.raises(KeyError, match="no compressed layer 1"):
+            second[1]
+
+
+def test_cache_iterates_and_crops_from_the_end() -> None:
+    with Compression.enable(FakeModel("llama"), "pass", ratio=1.0) as session:
+        cache = session.cache()
+        key = torch.randn(1, 2, 8, 4)
+        cache.update(key, torch.randn_like(key), layer_idx=0)
+        assert [keys.shape[-2] for keys, _ in cache] == [8]
+        cache.crop(-3)
+        assert cache.get_seq_length(0) == 5
+
+
+def test_fixed_rate_method_ignores_ratio_with_warning(caplog: pytest.LogCaptureFixture) -> None:
+    with (
+        caplog.at_level("WARNING", logger="kvfold.api"),
+        Compression.enable(FakeModel("llama"), "int8", ratio=4.0) as session,
+    ):
+        assert session.adapter.compressor.method == "int8"
+    assert "fixed rate" in caplog.text
