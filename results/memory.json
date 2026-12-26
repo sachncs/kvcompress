@@ -8,8 +8,8 @@
     "platform": "macOS-26.7.6-arm64-arm-64bit",
     "cuda": null,
     "threads": 6,
-    "git_commit": "1c0a390de639c39ac953b17ca7d716ad29461896",
-    "created": "2026-12-26T16:15:16+00:00",
+    "git_commit": "1857b1d6731fb15d91f304b2d9205e9c47743bb7",
+    "created": "2026-12-26T16:35:27+00:00",
     "extra": {
       "benchmark": "memory"
     }
@@ -87,7 +87,7 @@
       "ratio_target": 2.0,
       "bytes_original": 786432,
       "bytes_compressed": 389112,
-      "bytes_resident": 389112,
+      "bytes_resident": 389376,
       "ratio_achieved": 2.021094183679763
     },
     {
@@ -167,7 +167,7 @@
       "ratio_target": 4.0,
       "bytes_original": 786432,
       "bytes_compressed": 188280,
-      "bytes_resident": 188280,
+      "bytes_resident": 188672,
       "ratio_achieved": 4.1769279796048435
     },
     {
@@ -197,7 +197,7 @@
       "ratio_target": 8.0,
       "bytes_original": 786432,
       "bytes_compressed": 87864,
-      "bytes_resident": 87864,
+      "bytes_resident": 88320,
       "ratio_achieved": 8.950559956296093
     },
     {
@@ -237,7 +237,7 @@
       "ratio_target": 2.0,
       "bytes_original": 786432,
       "bytes_compressed": 389112,
-      "bytes_resident": 389112,
+      "bytes_resident": 389376,
       "ratio_achieved": 2.021094183679763
     },
     {
@@ -306,9 +306,9 @@
       "method": "flash",
       "ratio_target": 4.0,
       "bytes_original": 786432,
-      "bytes_compressed": 196072,
-      "bytes_resident": 196072,
-      "ratio_achieved": 4.010934758660084
+      "bytes_compressed": 195076,
+      "bytes_resident": 195076,
+      "ratio_achieved": 4.031413397855195
     },
     {
       "sample": "gpt2/layer5",
@@ -317,7 +317,7 @@
       "ratio_target": 4.0,
       "bytes_original": 786432,
       "bytes_compressed": 188280,
-      "bytes_resident": 188280,
+      "bytes_resident": 188672,
       "ratio_achieved": 4.1769279796048435
     },
     {
@@ -347,7 +347,7 @@
       "ratio_target": 8.0,
       "bytes_original": 786432,
       "bytes_compressed": 87864,
-      "bytes_resident": 87864,
+      "bytes_resident": 88320,
       "ratio_achieved": 8.950559956296093
     },
     {
@@ -387,7 +387,7 @@
       "ratio_target": 2.0,
       "bytes_original": 786432,
       "bytes_compressed": 389112,
-      "bytes_resident": 389112,
+      "bytes_resident": 389376,
       "ratio_achieved": 2.021094183679763
     },
     {
@@ -467,7 +467,7 @@
       "ratio_target": 4.0,
       "bytes_original": 786432,
       "bytes_compressed": 188280,
-      "bytes_resident": 188280,
+      "bytes_resident": 188672,
       "ratio_achieved": 4.1769279796048435
     },
     {
@@ -497,7 +497,7 @@
       "ratio_target": 8.0,
       "bytes_original": 786432,
       "bytes_compressed": 87864,
-      "bytes_resident": 87864,
+      "bytes_resident": 88320,
       "ratio_achieved": 8.950559956296093
     }
   ]
