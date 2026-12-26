@@ -61,12 +61,35 @@ The budget is **per layer**. K and V of a layer share one budget, and each
 counts by its relative error, so whichever of the two is harder to compress
 gets more bytes. Bytes are not moved between layers.
 
+## Attention sinks
+
+A few tokens per layer take a large share of attention while carrying a
+value vector far smaller than the others: the first token, and often
+delimiters such as the `=` of a heading. Integer and low-rank codes share
+one scale across many tokens, so such a token comes back with an error
+larger than itself, and because attention concentrates on it that error
+dominates the layer's output.
+
+Every compressor therefore stores these tokens exactly and compresses the
+rest. A token is a sink when its value norm in some head is below `sinks`
+(default `0.2`) times that head's median, so no queries are needed. The sink
+rows count against the budget: `int4` lands a little below 4x, and JoLT,
+Flash and `low` spend the remaining bytes so the whole layer still meets the
+requested ratio. Pass `sinks=None` to compress them like any other token.
+Float formats (`fp8`, `fp16`, `bf16`) and `pass` keep small values accurate on
+their own and ignore the option.
+
+On TinyLlama 1.1B, sinks take int2 from WikiText-2 perplexity 708 to 12.0 at
+7.1x; the [sinks research note](../research/sinks.md) has the measurements.
+
 ## Payloads and format versions
 
 A `Payload` holds `method`, `shape`, `dtype`, `metadata` (serialisable
-scalars, including `format_version`) and `data` (tensors). The current layout
-is `kvfold.FORMAT_VERSION == 3`; `Compressor.decode` rejects payloads with any
-other version rather than misreading them.
+scalars, including `format_version`) and `data` (tensors). When a layer has
+sinks, `data` also holds `sink_index` (their token positions) and
+`sink_rows` (their exact values); `shape` is the full tensor's. The current
+layout is `kvfold.FORMAT_VERSION == 4`; `Compressor.decode` rejects payloads
+with any other version rather than misreading them.
 
 ## How the Hugging Face integration works
 

@@ -151,9 +151,13 @@ def test_error_does_not_fall_as_compression_rises(
 def test_jolt_dominates_baselines_at_equal_bytes(
     pair: tuple[torch.Tensor, torch.Tensor], baseline: str, options: dict[str, float]
 ) -> None:
-    """JoLT given the baseline's ratio is at least as accurate (2% slack for rounding)."""
-    reference = Outcome.measure(Compressor.create(baseline, **options), *pair)
-    jolt = Outcome.measure(Compressor.create("jolt", ratio=reference.ratio), *pair)
+    """JoLT given the baseline's ratio is at least as accurate (2% slack for rounding).
+
+    Both sides store sinks compressed: exact sink rows trade Frobenius error
+    for perplexity, which this contract does not measure.
+    """
+    reference = Outcome.measure(Compressor.create(baseline, sinks=None, **options), *pair)
+    jolt = Outcome.measure(Compressor.create("jolt", ratio=reference.ratio, sinks=None), *pair)
     assert jolt.ratio >= reference.ratio * 0.999
     assert jolt.error <= reference.error * 1.02
 

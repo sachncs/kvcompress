@@ -9,6 +9,7 @@ from typing import ClassVar
 import torch
 
 from kvfold.core.base import Compressor, Family, Payload
+from kvfold.core.sinks import Budget
 from kvfold.core.svd import Decomposition, Exact
 from kvfold.errors import MethodConfigError
 
@@ -40,25 +41,42 @@ class Low(Compressor):
 
     def __post_init__(self) -> None:
         """Validate the ratio and rank."""
+        super().__post_init__()
         if self.ratio <= 1.0:
             raise MethodConfigError(self.method, "ratio", f"must be > 1.0; got {self.ratio}")
         if self.rank is not None and self.rank < 1:
             raise MethodConfigError(self.method, "rank", f"must be >= 1; got {self.rank}")
 
-    def rank_for(self, x: torch.Tensor) -> int:
-        """Explicit ``rank``, else the largest rank whose bytes fit ``original / ratio``."""
+    def rank_for(self, x: torch.Tensor, ratio: float | None = None) -> int:
+        """Explicit ``rank``, else the largest rank whose bytes fit ``original / ratio``.
+
+        Args:
+            x: tensor of shape ``(m, T, dh)``.
+            ratio: ratio to fit; :attr:`ratio` when ``None``.
+        """
         if self.rank is not None:
             return self.rank
         rows = x.numel() // x.shape[-1]
         features = int(x.shape[-1])
-        budget = x.numel() * x.element_size() / self.ratio
+        budget = x.numel() * x.element_size() / (ratio or self.ratio)
         per_rank = (rows + features) * self.dtype.itemsize + self.singular_value_bytes
         return max(1, int(budget // per_rank))
 
+    def encode_pair(
+        self, key: torch.Tensor, value: torch.Tensor, budget: Budget
+    ) -> tuple[Payload, Payload]:
+        """Encode both sides at the rank that keeps the pair, sinks included, at :attr:`ratio`."""
+        ratio = budget.ratio(self.ratio, 2 * key.numel() * key.element_size())
+        return self.factorise(key, "key", ratio), self.factorise(value, "value", ratio)
+
     def encode(self, x: torch.Tensor, kind: str) -> Payload:
         """Store the top singular triplets of the flattened tensor."""
+        return self.factorise(x, kind, self.ratio)
+
+    def factorise(self, x: torch.Tensor, kind: str, ratio: float) -> Payload:
+        """Store the top singular triplets of ``x`` at the rank that fits ``ratio``."""
         flat = x.reshape(-1, x.shape[-1])
-        decomposition = Exact().decompose(flat, rank=self.rank_for(x))
+        decomposition = Exact().decompose(flat, rank=self.rank_for(x, ratio))
         log.debug(
             "low-rank %s rank=%d tail=%.3e", kind, decomposition.rank, decomposition.tail_mass
         )

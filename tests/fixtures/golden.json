@@ -32,16 +32,16 @@
   "flash": {
     "gpt2_layer5_f16": {
       "key": {
-        "bytes_compressed": 116996,
-        "sum": 619.645,
-        "sum_sq": 856132.0,
-        "sum_abs": 272453.0
+        "bytes_compressed": 118142,
+        "sum": 605.833,
+        "sum_sq": 856152.0,
+        "sum_abs": 272444.0
       },
       "value": {
-        "bytes_compressed": 143620,
-        "sum": 1805.63,
-        "sum_sq": 104409.0,
-        "sum_abs": 109098.0
+        "bytes_compressed": 142694,
+        "sum": 1878.07,
+        "sum_sq": 104430.0,
+        "sum_abs": 109128.0
       }
     },
     "seeded_2x16x8_f32": {
@@ -122,16 +122,16 @@
   "int2": {
     "gpt2_layer5_f16": {
       "key": {
-        "bytes_compressed": 49408,
-        "sum": -75.9712,
-        "sum_sq": 682962.0,
-        "sum_abs": 308528.0
+        "bytes_compressed": 50756,
+        "sum": 86.781,
+        "sum_sq": 685075.0,
+        "sum_abs": 308468.0
       },
       "value": {
-        "bytes_compressed": 49408,
-        "sum": 1239.53,
-        "sum_sq": 89122.7,
-        "sum_abs": 114160.0
+        "bytes_compressed": 50756,
+        "sum": 1181.93,
+        "sum_sq": 89446.5,
+        "sum_abs": 114194.0
       }
     },
     "seeded_2x16x8_f32": {
@@ -152,16 +152,16 @@
   "int4": {
     "gpt2_layer5_f16": {
       "key": {
-        "bytes_compressed": 98560,
-        "sum": 554.55,
-        "sum_sq": 843649.0,
-        "sum_abs": 278964.0
+        "bytes_compressed": 99716,
+        "sum": 546.177,
+        "sum_sq": 843552.0,
+        "sum_abs": 278811.0
       },
       "value": {
-        "bytes_compressed": 98560,
-        "sum": 1811.0,
-        "sum_sq": 103299.0,
-        "sum_abs": 110449.0
+        "bytes_compressed": 99716,
+        "sum": 1807.68,
+        "sum_sq": 103286.0,
+        "sum_abs": 110384.0
       }
     },
     "seeded_2x16x8_f32": {
@@ -182,16 +182,16 @@
   "int8": {
     "gpt2_layer5_f16": {
       "key": {
-        "bytes_compressed": 196864,
-        "sum": 646.252,
-        "sum_sq": 858633.0,
-        "sum_abs": 272916.0
+        "bytes_compressed": 197636,
+        "sum": 646.627,
+        "sum_sq": 858634.0,
+        "sum_abs": 272915.0
       },
       "value": {
-        "bytes_compressed": 196864,
-        "sum": 1839.26,
+        "bytes_compressed": 197636,
+        "sum": 1838.98,
         "sum_sq": 105159.0,
-        "sum_abs": 109410.0
+        "sum_abs": 109409.0
       }
     },
     "seeded_2x16x8_f32": {
@@ -212,16 +212,16 @@
   "jolt": {
     "gpt2_layer5_f16": {
       "key": {
-        "bytes_compressed": 116996,
-        "sum": 582.767,
-        "sum_sq": 856304.0,
-        "sum_abs": 272495.0
+        "bytes_compressed": 118142,
+        "sum": 577.129,
+        "sum_sq": 856256.0,
+        "sum_abs": 272474.0
       },
       "value": {
-        "bytes_compressed": 143620,
-        "sum": 1856.22,
-        "sum_sq": 104453.0,
-        "sum_abs": 109150.0
+        "bytes_compressed": 142694,
+        "sum": 1860.18,
+        "sum_sq": 104489.0,
+        "sum_abs": 109179.0
       }
     },
     "seeded_2x16x8_f32": {
@@ -242,16 +242,16 @@
   "low": {
     "gpt2_layer5_f16": {
       "key": {
-        "bytes_compressed": 125520,
-        "sum": 441.595,
-        "sum_sq": 713890.0,
-        "sum_abs": 229239.0
+        "bytes_compressed": 126580,
+        "sum": 446.177,
+        "sum_sq": 713953.0,
+        "sum_abs": 229287.0
       },
       "value": {
-        "bytes_compressed": 125520,
-        "sum": 1736.14,
-        "sum_sq": 57069.4,
-        "sum_abs": 76627.1
+        "bytes_compressed": 126580,
+        "sum": 1738.33,
+        "sum_sq": 57092.6,
+        "sum_abs": 76632.4
       }
     },
     "seeded_2x16x8_f32": {

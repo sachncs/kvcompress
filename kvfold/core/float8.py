@@ -61,6 +61,7 @@ class Float8(Compressor):
 
     method: ClassVar[str] = "fp8"
     family: ClassVar[Family] = Family.QUANTISED
+    relative_precision: ClassVar[bool] = True
 
     variant: Literal["e4m3", "e5m2"] = "e4m3"
     per_channel: bool = True
@@ -68,6 +69,7 @@ class Float8(Compressor):
 
     def __post_init__(self) -> None:
         """Validate the variant and scale layout."""
+        super().__post_init__()
         if self.per_channel and self.group_size is not None:
             raise MethodConfigError(
                 self.method,

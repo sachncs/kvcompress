@@ -22,9 +22,8 @@ cannot overflow, and K and V use independent rotation seeds.
 from __future__ import annotations
 
 import logging
-import time
 from dataclasses import dataclass, field, replace
-from typing import ClassVar
+from typing import Any, ClassVar
 
 import torch
 
@@ -41,6 +40,7 @@ from kvfold.core.budget import (
 )
 from kvfold.core.jl import Distribution, ProjectionCache
 from kvfold.core.residual import ResidualCodec
+from kvfold.core.sinks import Budget
 from kvfold.core.tucker import PartialTucker, Tucker
 from kvfold.errors import AllocatorNoFeasibleError, MethodConfigError
 
@@ -94,6 +94,7 @@ class Jolt(Compressor):
 
     def __post_init__(self) -> None:
         """Validate options and build the default allocator."""
+        super().__post_init__()
         if self.ratio <= 1.0:
             raise MethodConfigError(self.method, "ratio", f"must be > 1.0; got {self.ratio}")
         widths = tuple(sorted({int(width) for width in self.bits}))
@@ -266,34 +267,46 @@ class Jolt(Compressor):
     # Compress
     # ------------------------------------------------------------------
 
-    def compress(self, key: torch.Tensor, value: torch.Tensor) -> tuple[Payload, Payload]:
-        """Allocate jointly across K and V, then encode and verify both sides."""
-        self.validate(key, value)
-        started = time.perf_counter()
-        key_payload, value_payload = self.encode_all({"key": key, "value": value})
-        stats = self.record(
-            key,
-            key_payload,
-            value_payload,
-            key_pick=self.summary(key_payload),
-            value_pick=self.summary(value_payload),
-            target_ratio=self.ratio,
+    def encode_pair(
+        self, key: torch.Tensor, value: torch.Tensor, budget: Budget
+    ) -> tuple[Payload, Payload]:
+        """Allocate jointly across K and V so the pair, sinks included, meets :attr:`ratio`."""
+        rest = 2 * key.numel() * key.element_size()
+        key_payload, value_payload = self.encode_all(
+            {"key": key, "value": value}, ratio=budget.ratio(self.ratio, rest)
         )
-        stats.compress_ms = (time.perf_counter() - started) * 1000
         return key_payload, value_payload
+
+    def details(self, key_payload: Payload, value_payload: Payload) -> dict[str, Any]:
+        """The picks for K and V and the requested ratio."""
+        return {
+            "key_pick": self.summary(key_payload),
+            "value_pick": self.summary(value_payload),
+            "target_ratio": self.ratio,
+        }
 
     def encode(self, x: torch.Tensor, kind: str) -> Payload:
         """Allocate for a single tensor and encode it."""
         (payload,) = self.encode_all({kind: x})
         return payload
 
-    def encode_all(self, tensors: dict[str, torch.Tensor]) -> list[Payload]:
-        """Allocate across ``tensors``, encode, and keep the verified-better result."""
+    def encode_all(
+        self, tensors: dict[str, torch.Tensor], ratio: float | None = None
+    ) -> list[Payload]:
+        """Allocate across ``tensors``, encode, and keep the verified-better result.
+
+        Args:
+            tensors: kind -> tensor of shape ``(m, T, dh)``.
+            ratio: ratio to allocate for; the allocator's own when ``None``.
+        """
         assert self.allocator is not None
+        allocator = self.allocator
+        if ratio is not None and ratio != allocator.target_ratio:
+            allocator = replace(allocator, target_ratio=ratio)
         cells = self.cells(tensors)
         cost = self.cost_model(next(iter(tensors.values())))
         noise = self.noise(int(next(iter(tensors.values())).shape[-1]))
-        plan = self.allocator.optimize(cells, cost, noise)
+        plan = allocator.optimize(cells, cost, noise)
         log.debug(
             "jolt plan target=%.3f achieved=%.3f predicted=%.3e picks=%s",
             plan.target_ratio,
@@ -309,7 +322,7 @@ class Jolt(Compressor):
         measured = sum(
             self.relative_error(x, payload) for x, payload in zip(sources, payloads, strict=True)
         )
-        residual_only = replace(self.allocator, grid=replace(self.allocator.grid, factored=False))
+        residual_only = replace(allocator, grid=replace(allocator.grid, factored=False))
         fallback = residual_only.attempt(cells, cost, noise)
         if isinstance(fallback, AllocatorNoFeasibleError):
             log.debug("jolt: residual-only plan infeasible at this budget; keeping factored plan")

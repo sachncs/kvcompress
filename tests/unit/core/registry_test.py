@@ -161,6 +161,7 @@ class TestCreate:
                     "group_size",
                     "seed",
                     "allocator",
+                    "sinks",
                 },
             ),
             (
@@ -176,21 +177,22 @@ class TestCreate:
                     "seed",
                     "allocator",
                     "cap",
+                    "sinks",
                 },
             ),
-            ("low", {"ratio", "rank", "dtype"}),
-            ("int2", {"symmetric", "per_channel", "group_size"}),
-            ("fp8", {"variant", "per_channel", "group_size"}),
-            ("fp16", set()),
-            ("pass", set()),
+            ("low", {"ratio", "rank", "dtype", "sinks"}),
+            ("int2", {"symmetric", "per_channel", "group_size", "sinks"}),
+            ("fp8", {"variant", "per_channel", "group_size", "sinks"}),
+            ("fp16", {"sinks"}),
+            ("pass", {"sinks"}),
         ],
     )
     def test_options_list_init_fields(self, method: str, fields: set[str]) -> None:
         assert set(Compressor.options(method)) == fields
 
     def test_options_without_method_uses_the_class(self) -> None:
-        assert set(Low.options()) == {"ratio", "rank", "dtype"}
-        assert Compressor.options() == {}
+        assert set(Low.options()) == {"ratio", "rank", "dtype", "sinks"}
+        assert set(Compressor.options()) == {"sinks"}
 
 
 class TestDecode:

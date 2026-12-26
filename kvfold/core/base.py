@@ -28,11 +28,13 @@ import abc
 import dataclasses
 import enum
 import logging
+import time
 from dataclasses import dataclass, field
 from typing import Any, ClassVar
 
 import torch
 
+from kvfold.core.sinks import Budget, Sinks
 from kvfold.errors import (
     CacheValidationError,
     MethodConfigError,
@@ -46,7 +48,7 @@ __all__ = ["DTYPE_BYTES", "FORMAT_VERSION", "Compressor", "Family", "Payload", "
 log = logging.getLogger(__name__)
 
 
-FORMAT_VERSION = 3
+FORMAT_VERSION = 4
 """Version of the payload layout. Bump whenever stored tensors change meaning."""
 
 
@@ -199,15 +201,41 @@ class Compressor(abc.ABC):
     Subclasses implement :meth:`encode` (one tensor to one payload) and
     :meth:`reconstruct` (one payload back to a tensor). :meth:`compress` and
     :meth:`restore` apply them to a key/value pair; compressors that allocate
-    jointly across K and V override :meth:`compress`.
+    jointly across K and V, or that aim at a ratio, override
+    :meth:`encode_pair`.
+
+    :meth:`compress` stores attention-sink tokens exactly (see
+    :mod:`kvfold.core.sinks`) and encodes only the rest; decoding scatters
+    them back, so subclasses never see them.
+
+    Attributes:
+        sinks: store exactly every token whose value norm in some head is
+            below this fraction of that head's median value norm; ``None``
+            stores none. Methods with :attr:`relative_precision` ignore it.
     """
 
     method: ClassVar[str]
     family: ClassVar[Family]
     requires_gpu: ClassVar[bool] = False
+    relative_precision: ClassVar[bool] = False
+    """``True`` for codes whose precision is relative to each element (float
+    formats, pass-through): they keep sink tokens accurate, so :attr:`sinks`
+    does not apply."""
     catalogue: ClassVar[dict[str, type[Compressor]]] = {}
 
+    sinks: float | None = 0.2
     stats_history: list[Stats] = field(default_factory=list, init=False, repr=False, compare=False)
+
+    def __post_init__(self) -> None:
+        """Validate the options every compressor shares.
+
+        Raises:
+            MethodConfigError: if ``sinks`` is not ``None`` or in ``(0, 1)``.
+        """
+        if self.sinks is not None and not 0.0 < self.sinks < 1.0:
+            raise MethodConfigError(
+                self.method, "sinks", f"must be in (0, 1) or None; got {self.sinks}"
+            )
 
     def __init_subclass__(cls, **kwargs: Any) -> None:
         """Register concrete subclasses that declare their own ``method``."""
@@ -285,7 +313,7 @@ class Compressor(abc.ABC):
             UnsupportedMethodError: if ``payload.method`` is not registered.
         """
         cls.check_version(payload)
-        return cls.resolve(payload.method)().reconstruct(payload)
+        return cls.resolve(payload.method)().rebuild(payload)
 
     @staticmethod
     def check_version(payload: Payload) -> None:
@@ -327,12 +355,47 @@ class Compressor(abc.ABC):
         """
 
     def compress(self, key: torch.Tensor, value: torch.Tensor) -> tuple[Payload, Payload]:
-        """Compress a key/value pair into two payloads."""
+        """Compress a key/value pair into two payloads, keeping sink tokens exact."""
         self.validate(key, value)
-        key_payload = self.encode(key, "key")
-        value_payload = self.encode(value, "value")
-        self.record(key, key_payload, value_payload)
+        started = time.perf_counter()
+        threshold = None if self.relative_precision else self.sinks
+        found = Sinks.find(value, threshold)
+        budget = Budget(
+            original=2 * key.numel() * key.element_size(),
+            reserved=found.bytes(key) + found.bytes(value),
+        )
+        key_payload, value_payload = self.encode_pair(found.rest(key), found.rest(value), budget)
+        key_payload = found.attach(key_payload, key)
+        value_payload = found.attach(value_payload, value)
+        stats = self.record(
+            key,
+            key_payload,
+            value_payload,
+            sinks=found.count,
+            **self.details(key_payload, value_payload),
+        )
+        stats.compress_ms = (time.perf_counter() - started) * 1000
         return key_payload, value_payload
+
+    def encode_pair(
+        self, key: torch.Tensor, value: torch.Tensor, budget: Budget
+    ) -> tuple[Payload, Payload]:
+        """Encode the non-sink tokens of a key/value pair.
+
+        Args:
+            key: keys without sink tokens, shape ``(m, T - n, dh)``.
+            value: values without sink tokens, same shape.
+            budget: bytes of the full pair and those the sinks use; methods
+                that aim at a ratio spend the rest so the pair meets it.
+                Fixed-rate methods ignore it.
+        """
+        del budget  # fixed-rate methods have no ratio to aim at
+        return self.encode(key, "key"), self.encode(value, "value")
+
+    def details(self, key_payload: Payload, value_payload: Payload) -> dict[str, Any]:
+        """Method-specific fields recorded with each compress call."""
+        del key_payload, value_payload  # most methods record nothing extra
+        return {}
 
     def restore(
         self, key_payload: Payload, value_payload: Payload
@@ -355,7 +418,15 @@ class Compressor(abc.ABC):
         if payload.method != self.method:
             return self.decode(payload)
         self.check_version(payload)
-        return self.reconstruct(payload)
+        return self.rebuild(payload)
+
+    def rebuild(self, payload: Payload) -> torch.Tensor:
+        """Reconstruct a current-format payload, scattering its sink rows back."""
+        inner, found, rows = Sinks.detach(payload)
+        rest = self.reconstruct(inner)
+        if rows is None:
+            return rest
+        return found.merge(rest, rows, tuple(payload.shape))
 
     # ------------------------------------------------------------------
     # Helpers shared by subclasses

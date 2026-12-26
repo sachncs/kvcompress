@@ -40,6 +40,7 @@ class IntQuant(Compressor):
 
     def __post_init__(self) -> None:
         """Reject invalid scale layouts at construction rather than at encode time."""
+        super().__post_init__()
         if self.per_channel and self.group_size is not None:
             raise MethodConfigError(
                 self.method,

@@ -20,6 +20,7 @@ class FloatCast(Compressor):
     """Store each tensor cast to ``storage_dtype``; restore casts back."""
 
     family: ClassVar[Family] = Family.CAST
+    relative_precision: ClassVar[bool] = True
     storage_dtype: ClassVar[torch.dtype]
 
     def encode(self, x: torch.Tensor, kind: str) -> Payload:

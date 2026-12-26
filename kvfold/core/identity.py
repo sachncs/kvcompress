@@ -21,6 +21,7 @@ class Pass(Compressor):
 
     method: ClassVar[str] = "pass"
     family: ClassVar[Family] = Family.PASSTHROUGH
+    relative_precision: ClassVar[bool] = True
 
     def encode(self, x: torch.Tensor, kind: str) -> Payload:
         """Store ``x`` as-is."""

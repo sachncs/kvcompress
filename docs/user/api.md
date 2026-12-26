@@ -38,7 +38,7 @@ lazy = [
     "LayerMeta",
 ]
 assert set(eager + lazy) <= set(kvfold.__all__)
-assert kvfold.FORMAT_VERSION == 3
+assert kvfold.FORMAT_VERSION == 4
 ```
 
 The eager names need only PyTorch. The lazy names import Transformers (or the
@@ -159,7 +159,7 @@ from kvfold import Compressor
 from kvfold.errors import SerializationError
 
 payload, _ = Compressor.create("int4").compress(torch.randn(2, 8, 16), torch.randn(2, 8, 16))
-assert payload.metadata["format_version"] == 3
+assert payload.metadata["format_version"] == 4
 payload.metadata["format_version"] = 1
 with pytest.raises(SerializationError):
     Compressor.decode(payload)
