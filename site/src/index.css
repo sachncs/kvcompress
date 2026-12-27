@@ -29,15 +29,15 @@
   }
   :root.light {
     color-scheme: light;
-    --canvas: #f7f7f9;
-    --surface: #ffffff;
-    --raised: #f0f1f4;
-    --line: rgba(15, 16, 21, 0.1);
-    --fg: #12131a;
-    --muted: #4a4e5a;
-    --subtle: #5d6170;
+    --canvas: #f6f4ef;
+    --surface: #fffefb;
+    --raised: #eeebe4;
+    --line: rgba(41, 37, 28, 0.13);
+    --fg: #1c1a16;
+    --muted: #4f4b43;
+    --subtle: #625d54;
     --brand: #2f4fe0;
-    --brand-fg: #2b44d1;
+    --brand-fg: #2a43c9;
     --on-brand: #ffffff;
     --good: #047857;
     --warn: #b45309;
@@ -87,6 +87,14 @@
   .surface {
     @apply relative overflow-hidden rounded-2xl bg-surface ring-1 ring-line;
   }
+  /* Light surfaces sit on paper: a soft shadow separates them where the
+     dark theme relies on the step from canvas to surface. */
+  .light .surface,
+  .light .code-panel {
+    box-shadow:
+      0 1px 2px rgba(41, 37, 28, 0.05),
+      0 8px 24px -12px rgba(41, 37, 28, 0.12);
+  }
 
   .eyebrow {
     @apply font-mono text-xs font-medium uppercase tracking-[0.16em] text-brand-fg;
@@ -135,6 +143,16 @@
 
   .code-panel {
     @apply overflow-hidden rounded-2xl bg-surface ring-1 ring-line;
+  }
+  /* Code stays dark in the light theme: re-scope the tokens inside it. */
+  .light .code-panel {
+    color-scheme: dark;
+    --surface: #17181f;
+    --raised: #22242d;
+    --line: rgba(255, 255, 255, 0.1);
+    --fg: #eceef3;
+    --muted: #b0b4c0;
+    --subtle: #9a9eac;
   }
   .code-panel-head {
     @apply flex items-center justify-between border-b border-line px-4 py-2.5 font-mono text-xs text-subtle;
